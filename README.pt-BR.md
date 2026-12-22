@@ -26,7 +26,7 @@ Abra a [página de releases](https://github.com/EUrubatan/orbvoice/releases) e e
 | --- | --- | --- |
 | Windows 10 e 11 | `*-setup.exe` | x64 |
 | Linux | `.deb` para Debian e Ubuntu, `.rpm` para Fedora e derivados | x64 |
-| macOS | `.dmg` universal | Apple Silicon e Intel |
+| macOS 10.15+ | `.dmg` universal | Apple Silicon e Intel |
 
 O Windows usa o WebView2. A colagem automática funciona em janelas com o mesmo nível de privilégio do OrbVoice. No Linux, a disponibilidade do atalho global e da colagem depende do ambiente gráfico. Os instaladores para Windows e macOS são de distribuição independente, sem assinatura de desenvolvedor ou notarização. No macOS, permita acesso ao microfone e, para colagem automática, ao OrbVoice em **Privacidade e Segurança → Acessibilidade**.
 

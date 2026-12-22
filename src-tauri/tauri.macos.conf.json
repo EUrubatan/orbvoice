@@ -2,6 +2,7 @@
   "bundle": {
     "targets": ["app", "dmg"],
     "macOS": {
+      "minimumSystemVersion": "10.15",
       "signingIdentity": "-",
       "files": {
         "Resources/pt-BR.lproj/InfoPlist.strings": "macos/pt-BR.lproj/InfoPlist.strings",

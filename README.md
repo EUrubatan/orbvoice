@@ -26,7 +26,7 @@ Choose the installer for your operating system on the [releases page](https://gi
 | --- | --- | --- |
 | Windows 10 and 11 | `*-setup.exe` | x64 |
 | Linux | `.deb` for Debian and Ubuntu, `.rpm` for Fedora and derivatives | x64 |
-| macOS | Universal `.dmg` | Apple Silicon and Intel |
+| macOS 10.15+ | Universal `.dmg` | Apple Silicon and Intel |
 
 Windows uses WebView2. Automatic pasting works in windows running at the same privilege level as OrbVoice. On Linux, support for the global shortcut and automatic pasting depends on your desktop environment. The Windows and macOS installers are distributed independently without a developer signature or notarization. On macOS, allow microphone access and grant OrbVoice permission under **Privacy & Security → Accessibility** for automatic pasting.
 
