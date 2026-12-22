@@ -49,6 +49,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      # whisper-rs-sys ships Linux bindings. MSVC needs Windows type layouts.
+      - name: Configure Whisper bindings for Linux
+        if: runner.os == 'Linux'
+        run: echo "WHISPER_DONT_GENERATE_BINDINGS=1" >> "$GITHUB_ENV"
+      - name: Locate libclang for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path "$llvm\libclang.dll")) { throw 'Install LLVM with libclang' }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+      - name: Locate libclang for macOS
+        if: runner.os == 'macOS'
+        run: echo "LIBCLANG_PATH=$(dirname "$(xcrun --find clang)")/../lib" >> "$GITHUB_ENV"
       - name: Install Rust targets
         shell: bash
         run: |

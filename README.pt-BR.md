@@ -62,7 +62,7 @@ O histórico é armazenado no dispositivo e pode ser apagado no painel. A colage
 
 ## Desenvolvimento
 
-Instale o Node.js 24, o Rust estável, CMake, um compilador C/C++ e os [pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/) do seu sistema. No Windows, use a toolchain Rust MSVC.
+Instale o Node.js 24, o Rust estável, CMake, um compilador C/C++ e os [pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/) do seu sistema. Instale o LLVM com libclang para gerar as interfaces do Whisper (incluído no Xcode no macOS). No Windows, use a toolchain Rust MSVC e aponte `LIBCLANG_PATH` para a pasta `bin` do LLVM. No Linux x64, você pode usar as interfaces pré-geradas definindo `WHISPER_DONT_GENERATE_BINDINGS=1` antes da compilação.
 
 ```sh
 npm ci --ignore-scripts

@@ -62,7 +62,7 @@ Your dictation history stays on your device and can be cleared from the dashboar
 
 ## Development
 
-Install Node.js 24, stable Rust, CMake, a C/C++ compiler, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. On Windows, use the Rust MSVC toolchain.
+Install Node.js 24, stable Rust, CMake, a C/C++ compiler, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. Install LLVM with libclang to generate Whisper bindings (included in Xcode on macOS). On Windows, use the Rust MSVC toolchain and set `LIBCLANG_PATH` to the LLVM `bin` directory. On Linux x64, you can use the bundled bindings by setting `WHISPER_DONT_GENERATE_BINDINGS=1` before building.
 
 ```sh
 npm ci --ignore-scripts
