@@ -1,0 +1,33 @@
+{
+  "name": "open-voice-shell",
+  "version": "1.0.0",
+  "description": "Widget de Voz Flutuante Open-Source com Modo Code (PT->EN) e Modo Chat via Groq LPU",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "tauri:dev:win": "tauri dev",
+    "tauri:build:win": "tauri build"
+  },
+  "keywords": [
+    "voice",
+    "whisper",
+    "groq",
+    "transcription",
+    "code-mode",
+    "open-source"
+  ],
+  "author": "Open Source Community",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/cli": "^2.11.4",
+    "electron": "45.8.2"
+  }
+}

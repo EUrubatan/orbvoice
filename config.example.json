@@ -1,0 +1,16 @@
+{
+  "active_hotkey": "Alt+V",
+  "custom_dictionary": [
+    "TypeScript",
+    "Rust",
+    "React",
+    "Groq"
+  ],
+  "groq_api_key": "",
+  "transcription_model": "whisper-large-v3",
+  "code_transcription_model": "whisper-large-v3",
+  "code_model": "openai/gpt-oss-120b",
+  "hotkey_mode": "toggle",
+  "start_in_orb": true,
+  "voice_mode": "chat"
+}

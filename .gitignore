@@ -1,0 +1,20 @@
+node_modules/
+target/
+src-tauri/target/
+.DS_Store
+Thumbs.db
+dist/
+build/
+*.log
+
+# Executáveis compilados (55 MB somados) — reconstruíveis com cargo build --release
+open-voice-shell.exe
+/orbvoice
+
+# Configuração local: tem a chave do Groq e a posição do orbe. Modelo em config.example.json
+/config.json
+/.env
+/.env.*
+/.npmrc
+/.remote_desktop_token
+/orbvoice.exe
