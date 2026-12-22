@@ -1,24 +1,23 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, clipboard, Tray, Menu, Notification, screen } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, clipboard, Tray, Menu, screen, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { exec } = require('child_process');
+const { exec, spawn } = require('child_process');
+const { createInterface } = require('node:readline');
 
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let currentRegisteredHotkey = 'Alt+V';
-let hidePillTimeout = null;
+let isOrb = false;
 
 function createWindow() {
   const iconPath = path.join(__dirname, 'icon.ico');
 
   mainWindow = new BrowserWindow({
-    title: 'Open Voice Shell',
+    title: 'OrbVoice',
     icon: iconPath,
-    width: 360,
-    height: 60,
-    minWidth: 320,
-    minHeight: 50,
+    width: 900,
+    height: 620,
     center: true,
     show: false, // Inicia silencioso na bandeja
     frame: false, // Sem bordas no modo Mini Pill
@@ -28,19 +27,14 @@ function createWindow() {
     skipTaskbar: true,
     resizable: false,
     webPreferences: {
-      nodeIntegration: false,
+      preload: path.join(__dirname, 'renderer.js'),
       contextIsolation: true,
-      sandbox: true,
+      nodeIntegration: false,
     },
   });
 
-  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  mainWindow.loadFile('index.html');
+  mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
   mainWindow.setMenuBarVisibility(false);
-
-  // Posiciona a pílula no canto inferior central da tela
-  positionPillAtBottom();
 
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
@@ -60,8 +54,7 @@ function positionPillAtBottom() {
   try {
     const primaryDisplay = screen.getPrimaryDisplay();
     const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
-    const pillWidth = 360;
-    const pillHeight = 60;
+    const [pillWidth, pillHeight] = mainWindow.getSize();
     mainWindow.setPosition(
       Math.round(screenWidth / 2 - pillWidth / 2),
       screenHeight - pillHeight - 40
@@ -113,7 +106,7 @@ function createTray() {
 
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: '🎙️ Gravar / Ditar (Atalho Ativo)',
+      label: 'Gravar',
       click: () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('toggle-recording-hotkey');
@@ -121,7 +114,7 @@ function createTray() {
       },
     },
     {
-      label: '⚙️ Abrir Painel Completo de Configurações',
+      label: 'Abrir painel',
       click: () => {
         if (mainWindow) {
           mainWindow.webContents.send('expand-to-dashboard-request');
@@ -130,7 +123,7 @@ function createTray() {
     },
     { type: 'separator' },
     {
-      label: '❌ Sair do Open Voice Shell',
+      label: 'Sair do OrbVoice',
       click: () => {
         isQuitting = true;
         app.quit();
@@ -145,7 +138,6 @@ function createTray() {
     if (mainWindow.isVisible()) {
       mainWindow.hide();
     } else {
-      positionPillAtBottom();
       mainWindow.show();
     }
   });
@@ -153,7 +145,7 @@ function createTray() {
 
 function updateTrayTooltip() {
   if (tray) {
-    tray.setToolTip(`Open Voice Shell — [${currentRegisteredHotkey}] para ditar`);
+    tray.setToolTip(`OrbVoice — [${currentRegisteredHotkey}] para ditar`);
   }
 }
 
@@ -217,55 +209,74 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
 });
 
-// IPC - Notificação de Gravação Ativa
-ipcMain.on('show-recording-pill', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (hidePillTimeout) clearTimeout(hidePillTimeout);
+ipcMain.handle('register-custom-hotkey', (_event, key) => registerHotkey(key) ? 'toggle' : 'failed');
+ipcMain.handle('copy-text', (_event, text) => clipboard.writeText(text));
+ipcMain.handle('local-whisper', async (event, request) => {
+  const name = process.platform === 'win32' ? 'orb-whisper.exe' : 'orb-whisper';
+  const bin = app.isPackaged ? path.join(process.resourcesPath, name)
+    : path.join(__dirname, 'src-tauri', 'target', 'release', name);
+  const args = [path.join(app.getPath('userData'), 'models')];
+  if (request.action === 'import') {
+    const picker = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'], filters: [{ name: 'Whisper GGML', extensions: ['bin'] }],
+    });
+    if (picker.canceled) return null;
+    args.push(picker.filePaths[0]);
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    child.on('error', () => reject(new Error(app.isPackaged
+      ? 'Motor local ausente. Reinstale o OrbVoice.'
+      : 'Compile o motor local com npm run build:local.')));
+    child.stdin.on('error', reject);
+    child.stdin.end(JSON.stringify(request));
+    const lines = createInterface({ input: child.stdout });
+    lines.on('line', line => {
+      try {
+        const reply = JSON.parse(line);
+        if (reply.error) reject(new Error(reply.error));
+        else if ('data' in reply) resolve(reply.data);
+        else if (!event.sender.isDestroyed()) event.sender.send('model-progress', reply.percent);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.on('close', () => reject(new Error('O Whisper encerrou sem responder.')));
+  });
+});
+ipcMain.handle('insert-text-flow', (_event, text) => {
+  if (process.platform === 'win32') {
+    insertTextDirectly(text);
+    return 'sent';
+  }
+  clipboard.writeText(text);
+  return 'copied';
+});
+
+ipcMain.on('move-orb', (_event, dx, dy) => {
+  if (!isOrb || !mainWindow) return;
+  const [x, y] = mainWindow.getPosition();
+  mainWindow.setPosition(x + dx, y + dy);
+});
+
+ipcMain.on('resize-window', (_event, { width, height, isDashboard }) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.setResizable(true);
+  mainWindow.setMinimumSize(isDashboard ? 820 : 64, isDashboard ? 560 : 64);
+  mainWindow.setSize(width, height);
+  mainWindow.setResizable(isDashboard);
+  mainWindow.setSkipTaskbar(!isDashboard);
+  mainWindow.setAlwaysOnTop(!isDashboard);
+  if (isDashboard) {
+    mainWindow.center();
+    mainWindow.show();
+    mainWindow.focus();
+  } else if (!isOrb) {
     positionPillAtBottom();
     mainWindow.showInactive();
   }
-});
-
-// IPC - Gravação Finalizada
-ipcMain.on('hide-recording-pill-delayed', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (hidePillTimeout) clearTimeout(hidePillTimeout);
-    hidePillTimeout = setTimeout(() => {
-      mainWindow.webContents.send('check-if-mini-and-hide');
-    }, 900);
-  }
-});
-
-// IPC - Registrar Atalho Customizado
-ipcMain.on('register-custom-hotkey', (event, newHotkey) => {
-  const success = registerHotkey(newHotkey);
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('custom-hotkey-result', { success, hotkey: newHotkey });
-  }
-});
-
-// IPC - Inserir Texto
-ipcMain.on('insert-text-flow', (event, text) => {
-  insertTextDirectly(text);
-});
-
-// IPC - Redimensionar Janela (Dashboard 860x560 vs Mini Pill 360x60)
-ipcMain.on('resize-window', (event, { width, height, isDashboard }) => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (isDashboard) {
-      mainWindow.setResizable(true);
-      mainWindow.setSize(width, height);
-      mainWindow.setAlwaysOnTop(false);
-      mainWindow.center();
-      mainWindow.show();
-      mainWindow.focus();
-    } else {
-      mainWindow.setResizable(false);
-      mainWindow.setSize(width, height);
-      mainWindow.setAlwaysOnTop(true);
-      positionPillAtBottom();
-    }
-  }
+  isOrb = !isDashboard;
 });
 
 // IPC - Fechar / Minimizar

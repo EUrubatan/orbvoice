@@ -14,6 +14,15 @@ jobs:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    # Ship portable CPU builds, independent of the CI runner's instruction set.
+    env:
+      GGML_NATIVE: "OFF"
+      GGML_AVX: "OFF"
+      GGML_AVX2: "OFF"
+      GGML_BMI2: "OFF"
+      GGML_FMA: "OFF"
+      GGML_F16C: "OFF"
+      GGML_SSE42: "OFF"
     strategy:
       fail-fast: false
       matrix:

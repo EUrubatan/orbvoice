@@ -1,4 +1,5 @@
 use arboard::Clipboard;
+#[cfg(target_os = "windows")]
 use std::thread;
 use std::time::Duration;
 
@@ -51,53 +52,88 @@ fn restore_focus(target_hwnd: isize) {
 #[cfg(not(target_os = "windows"))]
 fn restore_focus(_target_hwnd: isize) {}
 
-/// Insere texto diretamente no cursor do aplicativo ativo (< 1ms)
+// O bloqueio inclui a escrita e o envio da tecla. Uma segunda colagem
+// durante os 300 ms herda o original somente se a primeira ainda é dona do texto.
+struct Restore {
+    inserted: String,
+    original: String,
+}
+
+static PENDING: tokio::sync::Mutex<Option<std::sync::Arc<Restore>>> =
+    tokio::sync::Mutex::const_new(None);
+
+fn previous_text(current: Option<String>, pending: Option<&Restore>) -> Option<String> {
+    match pending {
+        Some(old) if current.as_ref() == Some(&old.inserted) => Some(old.original.clone()),
+        _ => current,
+    }
+}
+
+pub async fn copy_only(text: String) -> Result<(), String> {
+    let mut pending = PENDING.lock().await;
+    tokio::task::spawn_blocking(move || Clipboard::new()?.set_text(text))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    *pending = None;
+    Ok(())
+}
+
 pub async fn insert_text_flow(text: &str, target_hwnd: isize) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
 
-    // Foco e área de transferência são chamadas que bloqueiam (sleep no
-    // Windows, I/O do X11/Wayland no arboard): vão para uma thread de
-    // bloqueio em vez de prender uma thread do tokio que o resize do orbe e a
-    // transcrição compartilham. O Clipboard volta de lá e fica vivo até depois
-    // da colagem — no Linux é ele que serve o conteúdo para o app de destino.
+    let mut pending = PENDING.lock().await;
     let owned = text.to_string();
-    let (_clipboard, previous_text) = tokio::task::spawn_blocking(move || {
+    let (_clipboard, current) = tokio::task::spawn_blocking(move || {
         restore_focus(target_hwnd);
-
         let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
-
-        // Salva o que já estava copiado para devolver depois — senão o ditado
-        // apaga de vez o que o usuário tinha na área de transferência antes.
-        let previous_text = clipboard.get_text().ok();
-
-        // Atualiza a área de transferência com o novo texto transcrito
+        let current = clipboard.get_text().ok();
         clipboard.set_text(owned).map_err(|e| e.to_string())?;
-        Ok::<_, String>((clipboard, previous_text))
+        Ok::<_, String>((clipboard, current))
     })
     .await
     .map_err(|e| e.to_string())??;
 
-    // Pausa mínima para o subsistema de clipboard sincronizar
+    let original = previous_text(current, pending.take().as_deref());
     tokio::time::sleep(Duration::from_millis(30)).await;
-
-    // Simula a combinação de teclas de colagem nativa (Ctrl+V ou Cmd+V)
+    // Se falhar, o texto fica disponível para Ctrl+V manual.
     simulate_paste().await?;
 
-    // Restaura o clipboard anterior de forma segura e não bloqueante
-    if let Some(old_text) = previous_text {
-        if old_text != text {
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(300));
+    if let Some(original) = original.filter(|s| s != text) {
+        let entry = std::sync::Arc::new(Restore { inserted: text.to_owned(), original });
+        *pending = Some(entry.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut pending = PENDING.lock().await;
+            if !pending.as_ref().is_some_and(|old| std::sync::Arc::ptr_eq(old, &entry)) {
+                return;
+            }
+            *pending = None;
+            let _ = tokio::task::spawn_blocking(move || {
                 if let Ok(mut cb) = Clipboard::new() {
-                    let _ = cb.set_text(old_text);
+                    if cb.get_text().ok().as_ref() == Some(&entry.inserted) {
+                        let _ = cb.set_text(entry.original.clone());
+                    }
                 }
-            });
-        }
+            }).await;
+        });
     }
-
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colagens_seguidas_preservam_o_original() {
+        let first = Restore { inserted: "ditado".into(), original: "anterior".into() };
+        assert_eq!(previous_text(Some("ditado".into()), Some(&first)).as_deref(), Some("anterior"));
+        assert_eq!(previous_text(Some("outra cópia".into()), Some(&first)).as_deref(), Some("outra cópia"));
+        assert_eq!(previous_text(None, Some(&first)), None);
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -148,11 +184,12 @@ async fn simulate_paste() -> Result<(), String> {
     use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
     if let Ok(mut enigo) = Enigo::new(&Settings::default()) {
-        let _ = enigo.key(Key::Meta, Direction::Press);
-        let _ = enigo.key(Key::Unicode('v'), Direction::Click);
-        let _ = enigo.key(Key::Meta, Direction::Release);
+        enigo.key(Key::Meta, Direction::Press).map_err(|e| e.to_string())?;
+        let sent = enigo.key(Key::Unicode('v'), Direction::Click);
+        let released = enigo.key(Key::Meta, Direction::Release);
+        return sent.and(released).map_err(|e| e.to_string());
     }
-    Ok(())
+    Err("macOS keyboard unavailable".into())
 }
 
 // GNOME/Mutter recusa XTest silencioso: toda tecla simulada por um app sem
@@ -170,7 +207,8 @@ async fn simulate_paste() -> Result<(), String> {
 // faz assim) para no máximo um pedido por execução.
 #[cfg(target_os = "linux")]
 async fn simulate_paste() -> Result<(), String> {
-    if std::env::var_os("ORB_PASTE_XTEST_FIRST").is_some() && simulate_paste_xtest() {
+    let xtest_first = std::env::var_os("ORB_PASTE_XTEST_FIRST").is_some();
+    if xtest_first && simulate_paste_xtest() {
         return Ok(());
     }
     match portal::simulate_paste().await {
@@ -180,10 +218,12 @@ async fn simulate_paste() -> Result<(), String> {
         }
         Err(e) => eprintln!("[paste] portal RemoteDesktop falhou: {e}"),
     }
-    if simulate_paste_xtest() {
+    if !xtest_first && simulate_paste_xtest() {
         return Ok(());
     }
-    simulate_paste_legacy()
+    tokio::task::spawn_blocking(simulate_paste_legacy)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Ctrl+V por XTest (enigo/x11rb), reaproveitando a mesma conexão X enquanto
@@ -231,17 +271,6 @@ fn simulate_paste_xtest() -> bool {
 
 #[cfg(target_os = "linux")]
 fn simulate_paste_legacy() -> Result<(), String> {
-    use enigo::{Direction, Enigo, Key, Keyboard, Settings};
-
-    if let Ok(mut enigo) = Enigo::new(&Settings::default()) {
-        let res_ctrl = enigo.key(Key::Control, Direction::Press);
-        let res_v = enigo.key(Key::Unicode('v'), Direction::Click);
-        let res_rel = enigo.key(Key::Control, Direction::Release);
-        if res_ctrl.is_ok() && res_v.is_ok() && res_rel.is_ok() {
-            return Ok(());
-        }
-    }
-
     // Fallback no Wayland se disponível (wtype / ydotool)
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         if let Ok(status) = std::process::Command::new("wtype")
@@ -273,16 +302,13 @@ fn simulate_paste_legacy() -> Result<(), String> {
         }
     }
 
-    // Se nada funcionar, o texto já permanece seguro na área de transferência
-    // para o usuário colar manualmente.
-    Ok(())
+    Err("Nenhum método de colagem disponível. Use Ctrl+V para colar.".into())
 }
 
 #[cfg(target_os = "linux")]
 mod portal {
     use ashpd::desktop::remote_desktop::{DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions};
     use ashpd::desktop::{PersistMode, Session};
-    use tokio::sync::Mutex;
 
     // X11 keysyms: Control_L e a letra 'v' (ASCII minúsculo == keysym).
     const KEYSYM_CTRL_L: i32 = 0xffe3;
@@ -293,10 +319,6 @@ mod portal {
         session: Session<RemoteDesktop>,
     }
 
-    // Só serializa colagens simultâneas. A sessão em si abre e fecha a cada
-    // colagem (ver `simulate_paste`): enquanto uma sessão RemoteDesktop vive,
-    // o GNOME mostra o ícone de "área de trabalho remota" na barra superior.
-    static PASTE_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
 
     /// O token de restauração vive em `~/.config/orbvoice/`. Não é segredo (só
     /// identifica a sessão já autorizada para este app), mas precisa sobreviver
@@ -385,9 +407,7 @@ mod portal {
         // Uma sessão por colagem, fechada logo em seguida: enquanto uma sessão
         // RemoteDesktop existe o GNOME mostra o ícone de "área de trabalho
         // remota" na barra superior. Abrir de novo usa o token salvo, sem
-        // diálogo. O mutex só serializa colagens simultâneas.
-        let lock = PASTE_LOCK.get_or_init(|| Mutex::new(()));
-        let _guard = lock.lock().await;
+        // diálogo.
 
         let open = open_session().await?;
         let send = |keysym: i32, state: KeyState| {

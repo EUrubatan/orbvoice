@@ -1,6 +1,10 @@
+[workspace]
+members = ["local"]
+resolver = "2"
+
 [package]
 name = "orbvoice"
-version = "0.1.8"
+version = "0.1.9"
 description = "High-precision voice shell for developers and power users"
 license = "MIT"
 authors = ["OrbVoice Team"]
@@ -14,6 +18,8 @@ crate-type = ["lib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+orb-whisper = { path = "local" }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"

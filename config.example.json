@@ -7,6 +7,9 @@
     "Groq"
   ],
   "groq_api_key": "",
+  "transcription_provider": "groq",
+  "local_model": "base",
+  "dictionary_examples": {},
   "dictation_language": "auto",
   "transcription_model": "whisper-large-v3",
   "code_transcription_model": "whisper-large-v3",

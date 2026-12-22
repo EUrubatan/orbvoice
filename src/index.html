@@ -4,912 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OrbVoice</title>
-  <style>
-    :root {
-      /* Obsidian & Amber — substratos */
-      --bg-main: #0c0d11;
-      --bg-chrome: #101217;
-      --bg-card: #151720;
-      --bg-sunken: #090a0e;
-      --bg-hover: rgba(255, 255, 255, 0.055);
-      --bg-active: rgba(255, 255, 255, 0.09);
-
-      --border: rgba(255, 255, 255, 0.09);
-      --border-subtle: rgba(255, 255, 255, 0.05);
-
-      /* Três níveis de rebaixamento. Antes eram sete valores avulsos de preto
-         entre 0.24 e 0.55, que é drift, não sistema. */
-      --scrim-1: rgba(0, 0, 0, 0.25);
-      --scrim-2: rgba(0, 0, 0, 0.40);
-      --scrim-3: rgba(0, 0, 0, 0.55);
-
-      /* Acentos */
-      --code: #f59e0b;
-      --code-bright: #fbbf24;
-      --chat: #5457e0;
-      --chat-bright: #a5b4fc;
-      --rec: #f43f5e;
-      --ok: #10b981;
-
-      /* Texto — todos os níveis acima de 4.5:1 sobre os substratos */
-      --text: #f8fafc;
-      --text-2: #b3c0d1;
-      --text-3: #8b98a9;
-
-      --radius-xs: 5px;
-      --radius-sm: 7px;
-      --radius-md: 11px;
-      --radius-lg: 14px;
-      --radius-pill: 9999px;
-
-      --space-1: 4px;
-      --space-2: 8px;
-      --space-3: 12px;
-      --space-4: 16px;
-      --space-5: 22px;
-      --space-6: 30px;
-
-      --dur-fast: 110ms;
-      --dur: 190ms;
-      --dur-slow: 320ms;
-      --ease: cubic-bezier(0.22, 1, 0.36, 1);
-
-      --shadow-card: 0 2px 4px rgba(0, 0, 0, 0.28), 0 10px 26px -12px var(--scrim-3);
-      --shadow-orb: 0 6px 14px -4px rgba(0, 0, 0, 0.6), 0 18px 42px -12px rgba(0, 0, 0, 0.75);
-      --specular: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-
-      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --font-mono: "Cascadia Mono", Consolas, Menlo, Monaco, monospace;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html, body {
-      height: 100%;
-      background: transparent;
-      font-family: var(--font);
-      color: var(--text);
-      -webkit-font-smoothing: antialiased;
-      text-rendering: optimizeLegibility;
-      overflow: hidden;
-      user-select: none;
-    }
-
-    /* Superfícies do navegador que não desenhamos, mas que ainda são o produto */
-    ::selection { background: rgba(245, 158, 11, 0.3); color: #fff; }
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.13);
-      border-radius: var(--radius-pill);
-      border: 3px solid transparent;
-      background-clip: content-box;
-    }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.26); background-clip: content-box; }
-
-    :focus { outline: none; }
-    :focus-visible {
-      outline: 2px solid var(--code);
-      outline-offset: 2px;
-      border-radius: var(--radius-xs);
-    }
-
-    button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
-    input, select { font: inherit; color: inherit; caret-color: var(--code); }
-
-    .icon {
-      width: 16px;
-      height: 16px;
-      flex-shrink: 0;
-      stroke: currentColor;
-      stroke-width: 1.75;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-      fill: none;
-      pointer-events: none;
-    }
-    .icon-sm { width: 14px; height: 14px; stroke-width: 1.9; }
-    .icon-lg { width: 20px; height: 20px; stroke-width: 1.6; }
-
-    .sr-only {
-      position: absolute;
-      width: 1px; height: 1px;
-      padding: 0; margin: -1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
-    }
-
-    /* ========================================================
-       DASHBOARD
-       ======================================================== */
-    #dashboard-view {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      background: var(--bg-main);
-      border: 1px solid rgba(255, 255, 255, 0.11);
-    }
-
-    /* --- Titlebar personalizada (a nativa está desligada) --- */
-    .titlebar {
-      height: 38px;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding-left: 14px;
-      background: var(--bg-chrome);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      font-size: 12.5px;
-      font-weight: 650;
-      letter-spacing: 0.1px;
-      color: var(--text-2);
-      pointer-events: none;
-    }
-
-    .brand-mark {
-      width: 17px;
-      height: 17px;
-      color: var(--code);
-    }
-
-    .titlebar-controls { display: flex; align-items: center; height: 100%; }
-
-    .btn-orb-mode {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      height: 24px;
-      padding: 0 10px 0 8px;
-      margin-right: 10px;
-      border-radius: var(--radius-pill);
-      border: 1px solid rgba(245, 158, 11, 0.32);
-      background: rgba(245, 158, 11, 0.1);
-      color: var(--code-bright);
-      font-size: 11px;
-      font-weight: 650;
-      letter-spacing: 0.1px;
-      transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .btn-orb-mode:hover {
-      background: var(--code);
-      border-color: var(--code);
-      color: #0c0d11;
-    }
-
-    .win-btn {
-      width: 44px;
-      height: 38px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--text-3);
-      transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .win-btn:hover { background: var(--bg-hover); color: var(--text); }
-    .win-btn.close:hover { background: #e11d48; color: #fff; }
-    .win-btn:focus-visible { outline-offset: -3px; }
-
-    /* --- Corpo --- */
-    .app-layout { display: flex; flex: 1; min-height: 0; }
-
-    .sidebar {
-      width: 196px;
-      flex-shrink: 0;
-      background: var(--bg-chrome);
-      border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      padding: 10px 10px 12px;
-      gap: 2px;
-    }
-
-    .nav-item {
-      display: flex;
-      align-items: center;
-      gap: 11px;
-      padding: 9px 11px;
-      border-radius: var(--radius-sm);
-      font-size: 13px;
-      font-weight: 550;
-      color: var(--text-2);
-      text-align: left;
-      transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .nav-item .icon { color: var(--text-3); transition: color var(--dur-fast) var(--ease); }
-    .nav-item:hover { background: var(--bg-hover); color: var(--text); }
-    .nav-item:hover .icon { color: var(--text-2); }
-    .nav-item.active {
-      background: rgba(245, 158, 11, 0.13);
-      color: var(--code-bright);
-      font-weight: 650;
-    }
-    .nav-item.active .icon { color: var(--code); }
-
-    .sidebar-foot {
-      margin-top: auto;
-      padding: 12px 11px 2px;
-      border-top: 1px solid var(--border-subtle);
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-      font-size: 11.5px;
-      color: var(--text-3);
-    }
-    .sidebar-foot .foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-
-    kbd {
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      font-weight: 600;
-      letter-spacing: 0.2px;
-      color: var(--text-2);
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid var(--border);
-      border-bottom-color: var(--scrim-3);
-      border-radius: var(--radius-xs);
-      padding: 2px 6px;
-      white-space: nowrap;
-    }
-
-    .main-view {
-      flex: 1;
-      min-width: 0;
-      overflow-y: auto;
-      padding: 26px 30px 34px;
-    }
-
-    .tab-section { display: none; flex-direction: column; gap: var(--space-5); max-width: 720px; }
-    .tab-section.active { display: flex; animation: rise var(--dur-slow) var(--ease); }
-
-    @keyframes rise {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: none; }
-    }
-
-    .page-head h1 {
-      font-size: 18px;
-      font-weight: 680;
-      letter-spacing: -0.25px;
-    }
-    .page-head p {
-      margin-top: 5px;
-      font-size: 13px;
-      line-height: 1.5;
-      color: var(--text-3);
-      max-width: 62ch;
-    }
-
-    /* --- Painel de captura --- */
-    .capture {
-      background: linear-gradient(180deg, #191c26 0%, #131620 100%);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-card), var(--specular);
-      overflow: hidden;
-    }
-
-    .capture-stage {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-      padding: 18px 20px;
-    }
-
-    .mic-trigger-btn {
-      position: relative;
-      width: 54px;
-      height: 54px;
-      flex-shrink: 0;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
-      color: var(--text);
-      display: grid;
-      place-items: center;
-      box-shadow: 0 2px 6px var(--scrim-2), var(--specular);
-      transition: transform var(--dur) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
-    }
-    .mic-trigger-btn:hover {
-      background: linear-gradient(155deg, rgba(245, 158, 11, 0.3), rgba(245, 158, 11, 0.08));
-      border-color: rgba(245, 158, 11, 0.55);
-      color: var(--code-bright);
-      transform: translateY(-1px);
-    }
-    .mic-trigger-btn:active { transform: translateY(0) scale(0.96); }
-    .mic-trigger-btn.recording {
-      background: var(--rec);
-      border-color: #fb7185;
-      color: #fff;
-      animation: breathe 1.9s var(--ease) infinite;
-    }
-
-    @keyframes breathe {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.5), 0 2px 6px var(--scrim-2); }
-      55% { box-shadow: 0 0 0 7px rgba(244, 63, 94, 0), 0 2px 6px var(--scrim-2); }
-    }
-
-    .visualizer-box {
-      flex: 1;
-      min-width: 0;
-      height: 54px;
-      border-radius: var(--radius-md);
-      background: var(--scrim-2);
-      border: 1px solid var(--border-subtle);
-      overflow: hidden;
-    }
-    .visualizer-box canvas { display: block; width: 100%; height: 100%; }
-
-    .capture-foot {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 11px 20px;
-      border-top: 1px solid var(--border-subtle);
-      background: var(--scrim-1);
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: var(--text-2);
-      min-height: 42px;
-    }
-    .capture-foot .icon { color: var(--text-3); }
-    .capture-foot[data-status="ok"] .icon { color: var(--ok); }
-    .capture-foot[data-status="error"] .icon { color: var(--rec); }
-    .capture-foot[data-status="warn"] .icon { color: var(--code); }
-    .capture-foot[data-status="rec"] .icon { color: var(--rec); }
-    .feedback-text { min-width: 0; overflow-wrap: anywhere; }
-
-    /* --- Grupos de configuração (linhas, não cards empilhados) --- */
-    .group {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-card);
-      overflow: hidden;
-    }
-
-    .group-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      padding: 13px 18px 12px;
-    }
-    .group-title {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      font-size: 13px;
-      font-weight: 650;
-      letter-spacing: 0.1px;
-    }
-    .group-title .icon { color: var(--text-3); }
-    .group-note {
-      padding: 0 18px 13px;
-      font-size: 12px;
-      line-height: 1.5;
-      color: var(--text-3);
-      max-width: 60ch;
-    }
-
-    .row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      padding: 13px 18px;
-      border-top: 1px solid var(--border-subtle);
-    }
-    .row-stack { flex-direction: column; align-items: stretch; gap: 10px; }
-    .row-text { min-width: 0; }
-    .row-label { font-size: 13px; font-weight: 550; color: var(--text); }
-    .row-hint { margin-top: 3px; font-size: 12px; line-height: 1.45; color: var(--text-3); max-width: 46ch; }
-    .row-control { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
-    .row-control > select, .row-control > input { min-width: 250px; }
-
-    .row-control > select { width: clamp(250px, 38vw, 310px); }
-    #language-save-status:empty, #language-dialog-status:empty { display: none; }
-    #language-dialog {
-      margin: auto;
-      width: min(360px, calc(100% - 32px));
-      padding: 24px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      background: var(--bg-card);
-      color: var(--text);
-    }
-    #language-dialog::backdrop { background: rgba(0, 0, 0, 0.58); }
-    #language-form { display: grid; gap: 16px; }
-    #language-dialog-title { font-size: 20px; line-height: 1.25; }
-    #language-form .btn { justify-self: end; }
-
-    /* --- Controles --- */
-    input[type="text"], input[type="password"], select {
-      background: var(--bg-sunken);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 8px 11px;
-      font-size: 13px;
-      color: var(--text);
-      width: 100%;
-      transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
-    }
-    input::placeholder { color: var(--text-3); }
-    input:hover:not(:disabled), select:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.17); }
-    input:focus, select:focus {
-      border-color: var(--code);
-      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.17);
-    }
-    input:disabled, select:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    select {
-      appearance: none;
-      padding-right: 32px;
-      background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b98a9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-      background-repeat: no-repeat;
-      background-position: right 9px center;
-      cursor: pointer;
-    }
-    select option { background: var(--bg-card); color: var(--text); }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 7px;
-      height: 34px;
-      padding: 0 14px;
-      border-radius: var(--radius-sm);
-      font-size: 13px;
-      font-weight: 600;
-      white-space: nowrap;
-      transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
-    }
-    .btn:active { transform: scale(0.96); }
-
-    .btn-primary {
-      background: var(--code);
-      color: #0c0d11;
-      box-shadow: 0 1px 3px var(--scrim-2), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    }
-    .btn-primary:hover { background: var(--code-bright); }
-
-    .btn-secondary {
-      background: var(--bg-hover);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-    .btn-secondary:hover { background: var(--bg-active); border-color: rgba(255, 255, 255, 0.18); }
-
-    .btn-ghost { color: var(--text-3); padding: 0 10px; }
-    .btn-ghost:hover { color: var(--text); background: var(--bg-hover); }
-    .btn-danger-ghost { color: var(--text-3); padding: 0 10px; }
-    .btn-danger-ghost:hover { color: var(--rec); background: rgba(244, 63, 94, 0.11); }
-    .btn-danger-ghost.confirm-danger { color: #fff; background: var(--rec); border: 1px solid #fb7185; }
-    .btn-danger-ghost.confirm-danger:hover { color: #fff; background: var(--rec); }
-
-    .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
-    .btn.copied-flash { color: var(--ok); border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.12); opacity: 1; }
-
-    /* --- Presets de atalho --- */
-    .chip-row { display: flex; flex-wrap: wrap; gap: 7px; }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      height: 27px;
-      padding: 0 11px;
-      border-radius: var(--radius-pill);
-      border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.035);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--text-2);
-      transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .chip:hover { background: rgba(245, 158, 11, 0.13); border-color: rgba(245, 158, 11, 0.4); color: var(--code-bright); }
-    .chip.active { background: rgba(245, 158, 11, 0.17); border-color: rgba(245, 158, 11, 0.55); color: var(--code-bright); }
-
-    .hotkey-field {
-      font-family: var(--font-mono);
-      font-weight: 600;
-      text-align: center;
-      letter-spacing: 0.4px;
-      background: rgba(245, 158, 11, 0.07);
-      border-color: rgba(245, 158, 11, 0.32);
-      color: var(--code-bright);
-      cursor: pointer;
-    }
-    .hotkey-field.listening {
-      border-color: var(--code);
-      color: var(--code-bright);
-      animation: listening 1.5s ease-in-out infinite;
-    }
-    @keyframes listening {
-      0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35); }
-      50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0); }
-    }
-
-    /* --- Badges --- */
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      height: 21px;
-      padding: 0 8px;
-      border-radius: var(--radius-pill);
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: 0.45px;
-      text-transform: uppercase;
-      border: 1px solid transparent;
-    }
-    .badge-code { background: rgba(245, 158, 11, 0.14); color: var(--code-bright); border-color: rgba(245, 158, 11, 0.32); }
-    .badge-chat { background: rgba(99, 102, 241, 0.16); color: var(--chat-bright); border-color: rgba(99, 102, 241, 0.36); }
-    .badge-success { background: rgba(16, 185, 129, 0.14); color: #34d399; border-color: rgba(16, 185, 129, 0.32); }
-    .badge-warning { background: rgba(245, 158, 11, 0.14); color: var(--code-bright); border-color: rgba(245, 158, 11, 0.32); }
-    .badge-neutral { background: rgba(255, 255, 255, 0.06); color: var(--text-2); border-color: var(--border); }
-
-    /* --- VU meter --- */
-    .vu-wrapper {
-      flex: 1;
-      height: 8px;
-      background: var(--scrim-3);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-pill);
-      overflow: hidden;
-    }
-    .vu-level {
-      height: 100%;
-      width: 100%;
-      transform: scaleX(0);
-      transform-origin: left center;
-      background: linear-gradient(90deg, var(--ok) 0%, var(--code) 68%, var(--rec) 100%);
-      transition: transform 60ms linear;
-      will-change: transform;
-    }
-
-    /* --- Dicionário --- */
-    .tag-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      max-height: 168px;
-      overflow-y: auto;
-    }
-    .word-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      height: 26px;
-      padding: 0 3px 0 10px;
-      border-radius: var(--radius-pill);
-      background: rgba(245, 158, 11, 0.09);
-      border: 1px solid rgba(245, 158, 11, 0.24);
-      color: var(--code-bright);
-      font-size: 12px;
-      font-weight: 550;
-      transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-    }
-    .word-tag:hover { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.42); }
-    .tag-remove {
-      width: 24px;
-      height: 24px;
-      display: grid;
-      place-items: center;
-      border-radius: 50%;
-      color: rgba(251, 191, 36, 0.6);
-      transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .tag-remove:hover { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
-    .tag-remove .icon { width: 11px; height: 11px; stroke-width: 2.4; }
-
-    /* --- Métricas --- */
-    .metric-strip {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-card);
-      overflow: hidden;
-    }
-    .metric {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-      padding: 15px 18px;
-      border-left: 1px solid var(--border-subtle);
-    }
-    .metric:first-child { border-left: none; }
-    .metric-value {
-      font-size: 24px;
-      font-weight: 680;
-      letter-spacing: -0.6px;
-      font-variant-numeric: tabular-nums;
-      line-height: 1.1;
-    }
-    .metric-label {
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.35px;
-      text-transform: uppercase;
-      color: var(--text-3);
-    }
-
-    /* --- Histórico --- */
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      padding: 11px 12px 11px 18px;
-    }
-    .search-field { position: relative; flex: 1; min-width: 0; }
-    .search-field .icon {
-      position: absolute;
-      left: 10px;
-      top: 50%;
-      transform: translateY(-50%);
-      color: var(--text-3);
-    }
-    .search-field input { padding-left: 32px; }
-
-    .segmented {
-      display: flex;
-      gap: 2px;
-      padding: 2px;
-      border-radius: var(--radius-sm);
-      background: var(--scrim-2);
-      border: 1px solid var(--border-subtle);
-    }
-    .filter-btn {
-      height: 24px;
-      padding: 0 11px;
-      border-radius: var(--radius-xs);
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--text-3);
-      transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .filter-btn:hover { color: var(--text); }
-    .filter-btn.active { background: rgba(245, 158, 11, 0.17); color: var(--code-bright); }
-
-    .history-list { max-height: 340px; overflow-y: auto; }
-
-    .history-item {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      padding: 13px 18px;
-      border-top: 1px solid var(--border-subtle);
-      transition: background var(--dur-fast) var(--ease);
-    }
-    .history-item:hover { background: rgba(255, 255, 255, 0.028); }
-    .history-meta {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      font-size: 11px;
-      color: var(--text-3);
-      font-variant-numeric: tabular-nums;
-    }
-    .history-body {
-      font-size: 13px;
-      line-height: 1.5;
-      color: var(--text);
-      user-select: text;
-      overflow-wrap: anywhere;
-    }
-    .history-actions { display: flex; }
-    .history-item .btn { opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
-    .history-item:hover .btn, .history-item:focus-within .btn { opacity: 1; }
-
-    .empty {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 9px;
-      padding: 42px 24px;
-      border-top: 1px solid var(--border-subtle);
-      text-align: center;
-    }
-    .empty .icon { width: 22px; height: 22px; color: var(--text-3); opacity: 0.65; }
-    .empty-title { font-size: 13px; font-weight: 600; color: var(--text-2); }
-    .empty-hint { font-size: 12px; line-height: 1.5; color: var(--text-3); max-width: 40ch; }
-
-    /* --- Resultado do teste de latência --- */
-    .test-result {
-      display: none;
-      align-items: center;
-      gap: 9px;
-      margin-top: 10px;
-      padding: 10px 12px;
-      border-radius: var(--radius-sm);
-      background: var(--scrim-2);
-      border: 1px solid var(--border-subtle);
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: var(--text-2);
-    }
-    .test-result.visible { display: flex; }
-    .test-result[data-status="ok"] { border-color: rgba(16, 185, 129, 0.32); color: #6ee7b7; }
-    .test-result[data-status="ok"] .icon { color: var(--ok); }
-    .test-result[data-status="error"] { border-color: rgba(244, 63, 94, 0.32); color: #fda4af; }
-    .test-result[data-status="error"] .icon { color: var(--rec); }
-    .test-result[data-status="pending"] .icon { color: var(--code); animation: spin 900ms linear infinite; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    .mono-value { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-3); }
-
-    /* ========================================================
-       ORBE FLUTUANTE — 48px em repouso, cápsula de 300px ao pairar.
-       A janela do SO acompanha via set_orb_bounds.
-       ======================================================== */
-    #orb-view {
-      display: none;
-      position: relative;
-      width: 100%;
-      height: 100%;
-      align-items: center;
-      justify-content: flex-start;
-      padding: 8px;
-    }
-
-    /* A aura ocupa a janela inteira de 64px e
-       fica por cima do orbe (também da cápsula aberta), no lugar do ícone do
-       microfone. Ignora o ponteiro: o clique vai para o botão embaixo. */
-    .orb-aura {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 64px;
-      height: 64px;
-      z-index: 1;
-      pointer-events: none;
-    }
-
-    /* Recolhido, o orbe é só a aura: sem fundo, sem borda. Sem backdrop-filter
-       em qualquer estado: em janela transparente o Chromium cria um backdrop
-       root e pinta um retângulo opaco atrás do elemento — era a moldura
-       quadrada em volta do orbe. A cápsula expandida ganha preenchimento sólido
-       para os controles ficarem legíveis. */
-    .orb {
-      position: relative;
-      display: flex;
-      align-items: center;
-      height: 48px;
-      width: 48px;
-      padding: 4px;
-      border-radius: var(--radius-pill);
-      background: transparent;
-      border: 1px solid transparent;
-      overflow: hidden;
-      cursor: grab;
-      /* Abrir e recolher têm ritmos diferentes de propósito: a transição do
-         estado base vale ao RECOLHER, e ela é curta porque a janela do SO
-         encolhe 200ms depois de a classe sair — largura mais lenta que isso
-         deixava a cápsula ser cortada no fim do movimento. Abrir usa a
-         duração longa, declarada em `.orb.expanded`. */
-      transition: width var(--dur) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease);
-    }
-    .orb.expanded {
-      width: 300px;
-      transition: width var(--dur-slow) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease);
-      background: #161a24;
-      border-color: rgba(255, 255, 255, 0.14);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11);
-    }
-    .orb.dragging { cursor: grabbing; }
-
-    .orb-core {
-      position: relative;
-      width: 38px;
-      height: 38px;
-      flex-shrink: 0;
-      border-radius: 50%;
-      display: grid;
-      place-items: center;
-      color: var(--text);
-      background: transparent;
-      transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
-    }
-    .orb-core:hover { background: rgba(255, 255, 255, 0.08); }
-    .orb-core:active { transform: scale(0.96); }
-    .orb-core.recording { color: #fff; }
-
-    .orb-body {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      flex: 1;
-      min-width: 0;
-      padding-left: 10px;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity var(--dur-fast) var(--ease);
-    }
-    .orb.expanded .orb-body { opacity: 1; pointer-events: auto; transition-delay: 90ms; }
-
-    .orb-status {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      flex: 1;
-      min-width: 0;
-    }
-    #pill-visualizer-canvas { width: 46px; height: 18px; flex-shrink: 0; display: block; }
-    .orb-status-text {
-      font-size: 11.5px;
-      font-weight: 550;
-      color: var(--text-2);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .orb-status-text[data-status="warn"] { color: var(--code-bright); }
-    .orb-status-text[data-status="rec"] { color: #fda4af; }
-
-    .orb-modes {
-      display: flex;
-      gap: 1px;
-      padding: 2px;
-      border-radius: var(--radius-pill);
-      background: var(--scrim-3);
-      border: 1px solid var(--border-subtle);
-      flex-shrink: 0;
-    }
-    .orb-mode-btn {
-      height: 20px;
-      padding: 0 8px;
-      border-radius: var(--radius-pill);
-      font-size: 10px;
-      font-weight: 750;
-      letter-spacing: 0.5px;
-      color: var(--text-3);
-      transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .orb-mode-btn:hover { color: var(--text); }
-    .orb-mode-btn.active.code { background: var(--code); color: #0c0d11; }
-    .orb-mode-btn.active.chat { background: var(--chat); color: #fff; }
-
-    .orb-settings {
-      width: 26px;
-      height: 26px;
-      flex-shrink: 0;
-      display: grid;
-      place-items: center;
-      border-radius: 50%;
-      color: var(--text-3);
-      transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-    }
-    .orb-settings:hover { background: var(--bg-hover); color: var(--text); }
-    .orb-settings.copied-flash { color: var(--ok); background: rgba(16, 185, 129, 0.16); }
-
-    body.orb-mode #dashboard-view { display: none; }
-    body.orb-mode #orb-view { display: flex; }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::after, *::before {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-      }
-    }
-  </style>
+  <link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="orb.css">
 </head>
 <body data-mode="code">
-
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <defs>
       <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
@@ -922,10 +20,8 @@
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></symbol>
-      <symbol id="i-beaker" viewBox="0 0 24 24"><path d="M9 3h6"/><path d="M10 3v6.5L4.8 18a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9.5V3"/><path d="M7.2 15h9.6"/></symbol>
       <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
-      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 2.5 17a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
       <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></symbol>
@@ -933,113 +29,162 @@
       <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></symbol>
       <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 8.3-8.3"/><path d="m16 6 3 3"/><path d="m18.5 3.5 2 2"/></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.9 14.2a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.55V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1.03H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.55V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1.03 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1.03H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.55 1.03Z"/></symbol>
-      <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5Z"/></symbol>
-      <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M20 12h-5l-1.5 2.5h-3L9 12H4"/><path d="M6.3 4.5h11.4a2 2 0 0 1 1.8 1.1L22 12v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5l2.5-6.4a2 2 0 0 1 1.8-1.1Z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a9 9 0 0 1-9.2 9A10 10 0 0 1 7 19.3L3 21l1.3-4.6A9 9 0 1 1 21 11.5Z"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6m3-3v5l3 2"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+      <symbol id="i-logo" viewBox="0 0 28 28"><path stroke-width="3.3" d="M2 12v5M8 7v14M14 3v22M20 8v12M26 11v5"/></symbol>
     </defs>
   </svg>
 
-  <!-- ==================== DASHBOARD ==================== -->
   <div id="dashboard-view">
+    <aside class="sidebar">
+      <div class="brand" data-tauri-drag-region><svg class="icon i-logo" aria-hidden="true"><use href="#i-logo"/></svg> OrbVoice</div>
+      <nav aria-label="Navegação principal" data-i18n-aria-label="sections">
+        <button class="nav-item active" aria-current="page" data-tab="dictation"><svg class="icon i-waves" aria-hidden="true"><use href="#i-waves"/></svg> <span data-i18n="dictation">Ditado</span></button>
+        <button class="nav-item" data-tab="history"><svg class="icon i-history" aria-hidden="true"><use href="#i-history"/></svg> <span data-i18n="history">Histórico</span></button>
+        <button class="nav-item" data-tab="dictionary"><svg class="icon i-book" aria-hidden="true"><use href="#i-book"/></svg> <span data-i18n="dictionary">Dicionário</span></button>
+        <hr>
+        <button class="nav-item" data-tab="preferences"><svg class="icon i-sliders" aria-hidden="true"><use href="#i-sliders"/></svg> <span data-i18n="preferences">Preferências</span></button>
+        <button class="nav-item" data-tab="system"><svg class="icon i-plug" aria-hidden="true"><use href="#i-plug"/></svg> <span data-i18n="connection">Conexão</span></button>
+      </nav>
+      <button hidden class="sidebar-foot" id="connection-shortcut" title="Escolher onde transcrever" data-i18n-title="chooseEngine">
+        <span class="dot"></span><span id="connection-label">Groq</span><svg class="icon i-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </button>
+    </aside>
 
     <header class="titlebar" data-tauri-drag-region>
-      <div class="brand" data-tauri-drag-region>
-        <svg class="brand-mark icon" aria-hidden="true"><use href="#i-bolt"/></svg>
-        <span>OrbVoice</span>
-      </div>
-
-      <div class="titlebar-controls">
-        <button class="btn-orb-mode" id="btn-goto-pill" title="Recolher para o orbe flutuante" data-i18n-title="collapseToOrb">
-          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-orb"/></svg>
-          <span data-i18n="orbMode">Modo orbe</span>
-        </button>
-        <button class="win-btn" id="win-min-btn" title="Minimizar" data-i18n-title="minimize" aria-label="Minimizar" data-i18n-aria-label="minimize">
-          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-minus"/></svg>
-        </button>
-        <button class="win-btn close" id="win-close-btn" title="Fechar para a bandeja" data-i18n-title="closeToTray" aria-label="Fechar para a bandeja" data-i18n-aria-label="closeToTray">
-          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-x"/></svg>
-        </button>
-      </div>
+      <button id="stop-from-titlebar" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span data-i18n="stopRecording">Parar gravação</span></button>
+      <button id="btn-goto-pill" title="Recolher para o orbe flutuante" data-i18n-title="collapseToOrb"><svg class="icon i-orb" aria-hidden="true"><use href="#i-orb"/></svg> <span data-i18n="orbMode">Modo orbe</span></button>
+      <button id="win-min-btn" title="Minimizar" data-i18n-title="minimize" aria-label="Minimizar" data-i18n-aria-label="minimize"><svg class="icon i-minus" aria-hidden="true"><use href="#i-minus"/></svg></button>
+      <button id="win-close-btn" title="Fechar para a bandeja" data-i18n-title="closeToTray" aria-label="Fechar para a bandeja" data-i18n-aria-label="closeToTray"><svg class="icon i-x" aria-hidden="true"><use href="#i-x"/></svg></button>
     </header>
 
-    <div class="app-layout">
-      <nav class="sidebar" aria-label="Seções" data-i18n-aria-label="sections">
-        <button class="nav-item active" data-tab="dictation">
-          <svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg>
-          <span data-i18n="dictation">Ditado e atalhos</span>
-        </button>
-        <button class="nav-item" data-tab="history">
-          <svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>
-          <span data-i18n="history">Histórico</span>
-        </button>
-        <button class="nav-item" data-tab="system">
-          <svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>
-          <span data-i18n="connection">Conexão</span>
-        </button>
-
-        <div class="sidebar-foot">
-          <div class="foot-row">
-            <span data-i18n="shortcut">Atalho</span>
-            <kbd id="lbl-sidebar-hotkey">Alt+V</kbd>
+    <main>
+      <section class="tab-section active" id="tab-dictation">
+        <div class="page-head">
+          <div>
+            <h1 data-i18n="dictation">Ditado</h1>
+            <p id="mode-description">Sua fala em português vira um prompt técnico em inglês.</p>
           </div>
-          <div class="foot-row">
-            <span data-i18n="engine">Motor</span>
-            <span class="mono-value">Groq LPU</span>
+          <div class="segmented" role="group" aria-label="Modo de voz" data-i18n-aria-label="voiceMode">
+            <button data-voice="code" aria-pressed="true"><svg class="icon i-code" aria-hidden="true"><use href="#i-code"/></svg> Code</button>
+            <button data-voice="chat" aria-pressed="false"><svg class="icon i-chat" aria-hidden="true"><use href="#i-chat"/></svg> Chat</button>
           </div>
         </div>
-      </nav>
 
-      <main class="main-view">
-
-        <!-- ---------- DITADO ---------- -->
-        <section class="tab-section active" id="tab-dictation">
-          <div class="page-head">
-            <h1 data-i18n="dictation">Ditado e atalhos</h1>
-            <p data-i18n="dictationDescription">Fale e o texto aparece no aplicativo em foco. Configure o gatilho, o microfone e os termos que a transcrição não pode errar.</p>
-          </div>
-
-          <div class="capture">
-            <div class="capture-stage">
-              <button class="mic-trigger-btn" id="main-mic-btn" aria-label="Iniciar gravação" data-i18n-aria-label="startRecording">
-                <svg class="icon icon-lg" aria-hidden="true"><use href="#i-mic"/></svg>
-              </button>
-              <div class="visualizer-box">
-                <canvas id="main-visualizer"></canvas>
+        <div class="recorder">
+          <div class="monitor">
+            <div class="stopwatch">
+              <div class="monitor-head">
+                <span class="dot"></span><span id="recording-status" role="status">Em espera</span>
               </div>
-              <span id="badge-active-mode" class="badge badge-code">Code</span>
+              <time id="recording-time">00:00</time>
             </div>
-            <div class="capture-foot" id="capture-foot" data-status="idle">
-              <svg class="icon icon-sm" id="feedback-icon" aria-hidden="true"><use href="#i-info"/></svg>
-              <span class="feedback-text" id="lbl-live-feedback" role="status" aria-live="polite">Pressione <kbd id="lbl-hotkey-inline">Alt+V</kbd> para falar. Esc cancela.</span>
+            <div class="input-meter">
+              <div class="meter-head">
+                <span data-i18n="inputLevel">Nível de entrada</span>
+                <canvas id="live-wave" width="320" height="48" aria-hidden="true"></canvas>
+                <span id="input-level">— dBFS</span>
+              </div>
+              <canvas id="main-visualizer" aria-hidden="true"></canvas>
+              <div class="meter-scale" aria-hidden="true">
+                <span>−60</span><span>−48</span><span>−36</span><span>−24</span><span>−12</span><span>0</span>
+              </div>
             </div>
           </div>
+          <div class="transport">
+            <label class="source">
+              <svg class="icon i-mic" aria-hidden="true"><use href="#i-mic"/></svg>
+              <select id="select-mic-device" aria-label="Microfone de entrada" data-i18n-aria-label="micDevice">
+                <option value="default" data-i18n="defaultMic">Microfone padrão do sistema</option>
+              </select>
+              <svg class="icon i-chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </label>
+            <button class="btn primary" id="main-mic-btn" aria-label="Configurar ditado">
+              <svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span id="record-label">Configurar ditado</span><kbd id="lbl-hotkey-inline" hidden>Alt+V</kbd>
+            </button>
+          </div>
+        </div>
+        <div id="shortcut-guide" hidden>
+          <div class="section-head">
+            <h2 data-i18n="shortcuts">Atalhos</h2>
+            <button class="link" id="edit-shortcuts"><span data-i18n="editShortcuts">Alterar atalhos</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          </div>
+          <div class="row"><span id="shortcut-instruction" data-i18n="toggleHint">Iniciar e parar o ditado</span><kbd id="shortcut-keys"></kbd></div>
+          <div class="row"><span data-i18n="discard">Descartar a gravação</span><kbd>Esc</kbd></div>
+        </div>
+        <div id="recent-dictations" hidden>
+          <div class="section-head">
+            <h2 data-i18n="recent">Ditados recentes</h2>
+            <button class="link" id="show-history"><span data-i18n="showHistory">Ver histórico</span> <svg class="icon i-arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+          </div>
+          <div id="recent-list"></div>
+        </div>
+      </section>
 
-          <div class="group">
-            <div class="group-head">
-              <span class="group-title">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-waves"/></svg>
-                <span data-i18n="voiceMode">Modo de voz</span>
-              </span>
+      <section class="tab-section" id="tab-history">
+        <div class="page-head">
+          <div><h1 data-i18n="history">Histórico</h1><p data-i18n="historyDescription">Os últimos 50 ditados ficam salvos neste dispositivo.</p></div>
+          <button class="btn danger" id="btn-wipe-history" title="Apagar todo o histórico" data-i18n-title="clearHistory"><svg class="icon i-trash" aria-hidden="true"><use href="#i-trash"/></svg> <span data-i18n="clear">Limpar</span></button>
+        </div>
+        <div class="metrics" id="history-metrics" hidden>
+          <div><strong id="cnt-sessions">0</strong><span data-i18n="dictations">Ditados</span></div>
+          <div><strong id="cnt-words">0</strong><span data-i18n="words">Palavras</span></div>
+          <div><strong id="cnt-wpm">—</strong><span data-i18n="wordsPerMinute">Palavras por minuto</span></div>
+        </div>
+        <div class="toolbar" id="history-toolbar">
+          <label class="search">
+            <svg class="icon i-search" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="input-history-search" placeholder="Buscar ditados" data-i18n-placeholder="searchHistory" aria-label="Buscar ditados" data-i18n-aria-label="searchHistory">
+          </label>
+          <div class="segmented" role="group" aria-label="Filtrar por modo" data-i18n-aria-label="filterByMode">
+            <button id="btn-filter-all" aria-pressed="true"><span data-i18n="all">Todos</span></button>
+            <button id="btn-filter-code" aria-pressed="false">Code</button>
+            <button id="btn-filter-chat" aria-pressed="false">Chat</button>
+          </div>
+        </div>
+        <div id="list-history-cards"></div>
+        <dialog id="wipe-dialog" aria-labelledby="wipe-title">
+          <form method="dialog">
+            <h2 id="wipe-title" data-i18n="clearConfirm">Apagar todo o histórico?</h2>
+            <p data-i18n="clearHint">Os textos serão excluídos deste dispositivo. As métricas serão mantidas.</p>
+            <div class="controls">
+              <button class="btn" value="cancel" autofocus><span data-i18n="cancel">Cancelar</span></button>
+              <button class="btn destructive" value="erase"><span data-i18n="deleteDictations">Apagar ditados</span></button>
             </div>
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="voiceAction">O que fazer com a fala</div>
-                <div class="row-hint" data-i18n="voiceModeHint">Code transforma a fala em um prompt técnico em inglês. Chat transcreve no idioma falado.</div>
-              </div>
-              <div class="row-control">
-                <select id="select-default-mode" aria-label="Modo de voz" data-i18n-aria-label="voiceMode">
-                  <option value="code" data-i18n="codeOption">Code — prompt técnico em inglês</option>
-                  <option value="chat" data-i18n="chatOption">Chat — transcrição no idioma falado</option>
-                </select>
-              </div>
-            </div>
+          </form>
+        </dialog>
+      </section>
 
-            <div class="row">
-              <div class="row-text">
-                <label class="row-label" for="select-dictation-language" data-i18n="dictationLanguage">Idioma do ditado</label>
-                <div class="row-hint" data-i18n="dictationLanguageHint">O Whisper pode identificar o idioma automaticamente. Escolha um idioma se você costuma ditar nele.</div>
-              </div>
-              <div class="row-control">
-                <select id="select-dictation-language">
+      <section class="tab-section" id="tab-dictionary">
+        <div class="page-head">
+          <div><h1 data-i18n="dictionary">Dicionário</h1><p data-i18n="dictionaryHint">Os termos e exemplos ajudam o Whisper a reconhecer a grafia correta.</p></div>
+        </div>
+        <form id="dictionary-form" autocomplete="off">
+          <label><span data-i18n="term">Termo</span>
+            <input type="text" id="input-new-tag" placeholder="PostgreSQL" required spellcheck="false" maxlength="80">
+          </label>
+          <label><span data-i18n="example">Frase de exemplo</span> <span data-i18n="optional">(opcional)</span>
+            <input type="text" id="input-tag-example" placeholder="Usamos PostgreSQL no projeto." data-i18n-placeholder="exampleText" maxlength="160">
+          </label>
+          <button type="button" class="btn" id="btn-cancel-tag" hidden><span data-i18n="cancel">Cancelar</span></button>
+          <button type="submit" class="btn primary" id="btn-submit-tag"><span id="tag-action">Adicionar</span></button>
+        </form>
+        <div class="section-head" id="dictionary-tools">
+          <h2 id="badge-dict-count" aria-live="polite">0 termos</h2>
+          <label class="search"><svg class="icon i-search" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="term-search" placeholder="Buscar no dicionário" data-i18n-placeholder="searchTerms" aria-label="Buscar termo ou exemplo" data-i18n-aria-label="searchTerms"></label>
+        </div>
+        <ul class="term-list" id="list-dictionary-tags" aria-label="Termos do dicionário" data-i18n-aria-label="dictionary"></ul>
+      </section>
+
+      <section class="tab-section" id="tab-preferences">
+        <div class="page-head"><h1 data-i18n="preferences">Preferências</h1></div>
+        <div class="row">
+          <label for="select-dictation-language" data-i18n="dictationLanguage">Idioma do ditado</label>
+          <select id="select-dictation-language">
                   <option value="auto" data-i18n="detectLanguage">Detectar automaticamente</option>
                   <option value="pt" lang="pt">Português</option>
                   <option value="en" lang="en">English</option>
@@ -1048,293 +193,143 @@
                   <option value="de" lang="de">Deutsch</option>
                   <option value="zh" lang="zh">中文</option>
                 </select>
-              </div>
-            </div>
+        </div>
+        <h2 data-i18n="shortcuts">Atalhos</h2>
+        <div class="row">
+          <div><label for="input-hotkey" data-i18n="recordingShortcut">Atalho de gravação</label><p id="hotkey-instruction-lbl" role="status">Clique no campo e pressione a combinação desejada.</p></div>
+          <div class="controls">
+            <input type="text" id="input-hotkey" value="Alt+V" readonly>
+            <button class="btn" id="btn-record-shortcut"><span data-i18n="edit">Alterar</span></button>
+          </div>
+        </div>
+        <div id="hotkey-presets" class="controls" role="group" aria-label="Sugestões de atalhos" data-i18n-aria-label="suggestions">
+          <button class="btn-preset-hotkey" data-key="Alt+V">Alt+V</button>
+          <button class="btn-preset-hotkey" data-key="Ctrl+Space">Ctrl+Space</button>
+          <button class="btn-preset-hotkey" data-key="Alt+Space">Alt+Space</button>
+          <button class="btn-preset-hotkey" data-key="F8">F8</button>
+          <button class="btn-preset-hotkey" data-key="F9">F9</button>
+        </div>
+        <div class="row">
+          <div><label for="select-hotkey-mode" data-i18n="shortcutBehavior">Comportamento</label><p id="hotkey-mode-hint"></p></div>
+          <select id="select-hotkey-mode">
+            <option value="toggle" data-i18n="toggle">Alternar</option>
+            <option value="ptt" data-i18n="push">Segurar para falar</option>
+          </select>
+        </div>
+        <div class="row"><span data-i18n="cancelRecording">Cancelar durante a gravação</span><kbd>Esc</kbd></div>
+        <h2 data-i18n="microphone">Microfone</h2>
+        <div class="row">
+          <div><span id="selected-mic">Microfone padrão do sistema</span><div class="vu-wrapper"><div id="bar-vu-meter"></div></div></div>
+          <div class="controls">
+            <button class="btn" id="btn-reload-mics" title="Atualizar microfones" data-i18n-title="reload" aria-label="Atualizar microfones" data-i18n-aria-label="reload"><svg class="icon i-refresh" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <button class="btn" id="btn-vu-test">Testar</button>
+          </div>
+        </div>
+        <h2 data-i18n="startup">Inicialização</h2>
+        <div class="row">
+          <label for="check-start-in-orb" data-i18n="startInOrb">Iniciar diretamente no modo Orbe</label>
+          <input type="checkbox" role="switch" id="check-start-in-orb">
+        </div>
+      </section>
 
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="startInOrb">Iniciar diretamente no modo Orbe</div>
-                <div class="row-hint" data-i18n="startInOrbHint">Abre o aplicativo direto como a bolinha flutuante no canto, sem abrir o painel grande.</div>
-              </div>
-              <div class="row-control">
-                <input type="checkbox" id="check-start-in-orb" aria-label="Iniciar diretamente no modo Orbe" data-i18n-aria-label="startInOrb" style="width: 18px; height: 18px; cursor: pointer; accent-color: #6366f1;" />
-              </div>
+      <section class="tab-section" id="tab-system">
+        <div class="page-head">
+          <div><h1 data-i18n="connection">Conexão</h1><p data-i18n="chooseEngine">Onde você quer transcrever a fala?</p></div>
+          <div class="segmented" role="group" aria-label="Serviço de transcrição" data-i18n-aria-label="engine">
+            <button data-provider="groq" aria-pressed="true">Groq</button>
+            <button data-provider="local" aria-pressed="false"><span data-i18n="localAI">IA local</span></button>
+          </div>
+        </div>
+        <div class="row">
+          <div><label for="select-ui-language" data-i18n="uiLanguage">Idioma da interface</label><p id="language-save-status" role="status"></p></div>
+          <select id="select-ui-language"></select>
+        </div>
+        <div id="groq-settings">
+          <p class="provider-note" data-i18n="cloudNote">O OrbVoice envia o áudio e o dicionário à Groq. A chave fica neste dispositivo.</p>
+          <div class="section-head">
+            <h2><label for="input-groq-key" data-i18n="groqKey">Chave da API Groq</label></h2>
+            <span class="badge" id="badge-diag-groq">Verificando</span>
+          </div>
+          <form class="controls" id="key-form">
+            <input type="password" id="input-groq-key" placeholder="gsk_..." autocomplete="off">
+            <button class="btn primary" id="btn-confirm-groq-key"><span data-i18n="save">Salvar</span></button>
+          </form>
+          <p><span data-i18n="keyLink">Gere uma chave em</span> <span class="selectable">console.groq.com/keys</span>.</p>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="select-chat-transcription-model" data-i18n="chatTranscription">Transcrição no Modo Chat</label></div>
+            <div class="row-control">
+              <select id="select-chat-transcription-model">
+                <option value="whisper-large-v3">Whisper Large v3</option>
+                <option value="whisper-large-v3-turbo">Whisper Large v3 Turbo</option>
+              </select>
             </div>
           </div>
-
-          <div class="group">
-            <div class="group-head">
-              <span class="group-title">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-keyboard"/></svg>
-                <span data-i18n="globalShortcut">Atalho global</span>
-              </span>
-            </div>
-
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="shortcutBehavior">Comportamento</div>
-                <div class="row-hint" data-i18n="shortcutBehaviorHint">Alternar liga e desliga com toques separados. Segurar grava só enquanto a tecla estiver pressionada.</div>
-              </div>
-              <div class="row-control">
-                <select id="select-hotkey-mode" aria-label="Comportamento do atalho" data-i18n-aria-label="shortcutBehaviorLabel">
-                  <option value="toggle" data-i18n="toggleOption">Alternar — toque para iniciar e parar</option>
-                  <option value="ptt" data-i18n="holdOption">Segurar — grava enquanto pressiona</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="recordingKey">Tecla de gravação</div>
-                <div class="row-hint" id="hotkey-instruction-lbl" data-i18n="shortcutHint">Clique no campo e pressione a combinação desejada.</div>
-              </div>
-              <div class="row-control">
-                <input type="text" id="input-hotkey" class="hotkey-field" value="Alt+V" readonly aria-label="Atalho de gravação" data-i18n-aria-label="recordingShortcut" style="min-width: 150px;" />
-                <button class="btn btn-secondary" id="btn-record-shortcut" data-i18n="rerecord">Regravar</button>
-              </div>
-            </div>
-
-            <div class="row row-stack">
-              <div class="row-text">
-                <div class="row-label" data-i18n="suggestions">Sugestões</div>
-                <div class="row-hint" data-i18n="shortcutSuggestions">Combinações que raramente conflitam com IDEs e navegadores.</div>
-              </div>
-              <div class="chip-row" id="hotkey-presets">
-                <button class="chip btn-preset-hotkey" data-key="Alt+V">Alt+V</button>
-                <button class="chip btn-preset-hotkey" data-key="Ctrl+Space">Ctrl+Space</button>
-                <button class="chip btn-preset-hotkey" data-key="Alt+Space">Alt+Space</button>
-                <button class="chip btn-preset-hotkey" data-key="F8">F8</button>
-                <button class="chip btn-preset-hotkey" data-key="F9">F9</button>
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="cancelRecording">Cancelar durante a gravação</div>
-                <div class="row-hint" data-i18n="cancelRecordingHint">Descarta o áudio sem enviar para transcrição.</div>
-              </div>
-              <div class="row-control"><kbd>Esc</kbd></div>
-            </div>
-
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="applyBehavior">Aplicar comportamento</div>
-                <div class="row-hint" data-i18n="applyBehaviorHint">A tecla é salva assim que você a grava. Este botão salva o modo alternar/segurar.</div>
-              </div>
-              <div class="row-control">
-                <button class="btn btn-primary" id="btn-save-shortcut-settings" data-i18n="save">Salvar</button>
-              </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="select-code-transcription-model" data-i18n="codeTranscription">Transcrição no Modo Code</label></div>
+            <div class="row-control">
+              <select id="select-code-transcription-model">
+                <option value="whisper-large-v3">Whisper Large v3</option>
+                <option value="whisper-large-v3-turbo">Whisper Large v3 Turbo</option>
+              </select>
             </div>
           </div>
-
-          <div class="group">
-            <div class="group-head">
-              <span class="group-title">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-mic"/></svg>
-                <span data-i18n="microphone">Microfone</span>
-              </span>
-              <button class="btn btn-secondary btn-sm" id="btn-reload-mics">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-refresh"/></svg>
-                <span data-i18n="reload">Recarregar</span>
-              </button>
-            </div>
-
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="inputDevice">Dispositivo de entrada</div>
-                <div class="row-hint" data-i18n="inputDeviceHint">Os nomes só aparecem depois que você permitir o acesso ao microfone.</div>
-              </div>
-              <div class="row-control">
-                <select id="select-mic-device" aria-label="Dispositivo de microfone" data-i18n-aria-label="micDevice">
-                  <option value="default" data-i18n="defaultMic">Microfone padrão do sistema</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-text">
-                <div class="row-label" data-i18n="inputLevel">Nível de entrada</div>
-                <div class="row-hint" data-i18n="inputLevelHint">Fale em volume normal. A barra deve chegar perto do meio sem encostar no vermelho.</div>
-              </div>
-              <div class="row-control" style="min-width: 250px;">
-                <div class="vu-wrapper"><div class="vu-level" id="bar-vu-meter"></div></div>
-                <button class="btn btn-secondary btn-sm" id="btn-vu-test" data-i18n="test">Testar</button>
-              </div>
+          <div class="row">
+            <div class="row-text"><label class="row-label" for="select-code-model" data-i18n="codeRefinement">Refinamento no Modo Code</label></div>
+            <div class="row-control">
+              <select id="select-code-model">
+                <option value="openai/gpt-oss-120b">GPT-OSS 120B</option>
+                <option value="openai/gpt-oss-20b" data-i18n="lightModel">GPT-OSS 20B (mais leve)</option>
+              </select>
             </div>
           </div>
-
-          <div class="group">
-            <div class="group-head">
-              <span class="group-title">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-book"/></svg>
-                <span data-i18n="dictionary">Dicionário técnico</span>
-              </span>
-              <span class="badge badge-neutral" id="badge-dict-count">0 termos</span>
-            </div>
-            <p class="group-note" data-i18n="dictionaryHint">Nomes de bibliotecas, comandos e variáveis que a transcrição deve escrever exatamente assim, sem inventar grafias parecidas.</p>
-
-            <div class="row row-stack">
-              <div class="row-control" style="display: flex; gap: 8px;">
-                <input type="text" id="input-new-tag" placeholder="Ex.: GraphQL, Supabase, Tailwind, pnpm" data-i18n-placeholder="termPlaceholder" style="flex: 1; min-width: 0;" aria-label="Novo termo protegido" data-i18n-aria-label="newTerm" />
-                <button class="btn btn-primary" id="btn-submit-tag">
-                  <svg class="icon icon-sm" aria-hidden="true"><use href="#i-plus"/></svg>
-                  <span data-i18n="add">Adicionar</span>
-                </button>
-              </div>
-              <div class="tag-list" id="list-dictionary-tags"></div>
-            </div>
+          <div class="row">
+            <div><span data-i18n="latencyTest">Teste de latência</span><p data-i18n="latencyTestHint">Usa um áudio curto para medir a latência do Whisper no modo ativo, Chat ou Code.</p></div>
+            <button class="btn" id="btn-test-groq-audio"><svg class="icon i-waves" aria-hidden="true"><use href="#i-waves"/></svg> <span data-i18n="measureLatency">Medir latência</span></button>
           </div>
-        </section>
-
-        <!-- ---------- HISTÓRICO ---------- -->
-        <section class="tab-section" id="tab-history">
-          <div class="page-head">
-            <h1 data-i18n="history">Histórico</h1>
-            <p data-i18n="historyDescription">Os últimos 50 ditados, com busca e reinserção em um clique. Nada sai deste computador.</p>
+          <div class="test-result" id="groq-test-result" role="status">
+            <svg class="icon" id="groq-test-icon" aria-hidden="true"><use href="#i-info"/></svg>
+            <span id="groq-test-text"></span>
           </div>
-
-          <div class="metric-strip">
-            <div class="metric">
-              <span class="metric-value" id="cnt-words">0</span>
-              <span class="metric-label" data-i18n="words">Palavras</span>
-            </div>
-            <div class="metric">
-              <span class="metric-value" id="cnt-wpm">0</span>
-              <span class="metric-label" data-i18n="wordsPerMinute">Palavras por minuto</span>
-            </div>
-            <div class="metric">
-              <span class="metric-value" id="cnt-sessions">0</span>
-              <span class="metric-label" data-i18n="dictations">Ditados</span>
-            </div>
+        </div>
+        <div id="local-settings" hidden>
+          <p class="provider-note" data-i18n="localNote">O áudio e o dicionário ficam neste computador. Depois de instalar o modelo, você pode ditar sem internet e sem chave.</p>
+          <div class="section-head">
+            <h2><label for="local-model" data-i18n="localWhisper">Whisper local</label></h2>
+            <span class="badge" id="local-badge"></span>
           </div>
-
-          <div class="group">
-            <div class="toolbar">
-              <div class="search-field">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-search"/></svg>
-                <input type="text" id="input-history-search" placeholder="Buscar no histórico" data-i18n-placeholder="searchHistory" aria-label="Buscar no histórico" data-i18n-aria-label="searchHistory" />
-              </div>
-              <div class="segmented" role="group" aria-label="Filtrar por modo" data-i18n-aria-label="filterByMode">
-                <button class="filter-btn active" id="btn-filter-all" data-i18n="all">Todos</button>
-                <button class="filter-btn" id="btn-filter-code">Code</button>
-                <button class="filter-btn" id="btn-filter-chat">Chat</button>
-              </div>
-              <button class="btn btn-danger-ghost btn-sm" id="btn-wipe-history" aria-label="Apagar todo o histórico" data-i18n-aria-label="clearHistory" title="Apagar todo o histórico" data-i18n-title="clearHistory">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-trash"/></svg>
-              </button>
-            </div>
-            <div class="history-list" id="list-history-cards"></div>
+          <div class="controls">
+            <select id="local-model" aria-describedby="model-file"></select>
+            <button class="btn" id="import-model"><span data-i18n="importModel">Importar .bin</span></button>
+            <button class="btn primary" id="download-model"><span data-i18n="downloadModel">Baixar e usar</span></button>
+            <button class="btn danger" id="remove-model" hidden><span data-i18n="remove">Remover</span></button>
+            <button class="btn primary" id="use-model" hidden><span data-i18n="goDictate">Ir para Ditado</span></button>
           </div>
-        </section>
-
-        <!-- ---------- CONEXÃO ---------- -->
-        <section class="tab-section" id="tab-system">
-          <div class="page-head">
-            <h1 data-i18n="connection">Conexão</h1>
-            <p data-i18n="connectionDescription">A chave da Groq fica salva apenas neste computador e é usada para transcrever e refinar o que você dita.</p>
-          </div>
-
-          <div class="group">
-            <div class="row">
-              <div class="row-text">
-                <label class="row-label" for="select-ui-language" data-i18n="uiLanguage">Idioma da interface</label>
-                <div class="row-hint" id="language-save-status" role="status"></div>
+          <p class="selectable" id="model-file"></p>
+          <progress id="model-progress" max="100" hidden aria-label="Instalação do modelo" data-i18n-aria-label="models"></progress>
+          <p id="local-result" role="status"></p>
+          <div class="row"><div><span data-i18n="voiceMode">Modo de voz</span><p data-i18n="localModes">Chat transcreve no idioma falado. Code traduz para inglês sem o refinamento técnico da Groq.</p></div></div>
+          <dialog id="remove-model-dialog" aria-labelledby="remove-model-title">
+            <form method="dialog">
+              <h2 id="remove-model-title" data-i18n="removeConfirm">Remover o modelo?</h2>
+              <p data-i18n="removeHint">Você poderá instalá-lo novamente. Seus ditados serão mantidos.</p>
+              <div class="controls">
+                <button class="btn" value="cancel" autofocus><span data-i18n="cancel">Cancelar</span></button>
+                <button class="btn destructive" value="remove"><span data-i18n="remove">Remover</span></button>
               </div>
-              <div class="row-control"><select id="select-ui-language"></select></div>
-            </div>
-          </div>
-
-          <div class="group">
-            <div class="group-head">
-              <span class="group-title">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-key"/></svg>
-                <span data-i18n="apiKey">Chave da API</span>
-              </span>
-              <span class="badge badge-neutral" id="badge-diag-groq" data-i18n="checking">Verificando</span>
-            </div>
-
-            <div class="row row-stack">
-              <div class="row-text">
-                <div class="row-label" data-i18n="groqKey">Chave da API Groq</div>
-                <div class="row-hint" data-i18n="groqKeyHint">Crie uma gratuitamente no console da Groq. Começa com gsk_.</div>
-              </div>
-              <div class="row-control" style="display: flex; gap: 8px;">
-                <input type="password" id="input-groq-key" placeholder="gsk_..." autocomplete="off" style="flex: 1; min-width: 0;" aria-label="Chave da API Groq" data-i18n-aria-label="groqKey" />
-                <button class="btn btn-primary" id="btn-confirm-groq-key" data-i18n="save">Salvar</button>
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-text"><label class="row-label" for="select-chat-transcription-model" data-i18n="chatTranscription">Transcrição no Modo Chat</label></div>
-              <div class="row-control">
-                <select id="select-chat-transcription-model">
-                  <option value="whisper-large-v3">Whisper Large v3</option>
-                  <option value="whisper-large-v3-turbo">Whisper Large v3 Turbo</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-text"><label class="row-label" for="select-code-transcription-model" data-i18n="codeTranscription">Transcrição no Modo Code</label></div>
-              <div class="row-control">
-                <select id="select-code-transcription-model">
-                  <option value="whisper-large-v3">Whisper Large v3</option>
-                  <option value="whisper-large-v3-turbo">Whisper Large v3 Turbo</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="row">
-              <div class="row-text"><label class="row-label" for="select-code-model" data-i18n="codeRefinement">Refinamento no Modo Code</label></div>
-              <div class="row-control">
-                <select id="select-code-model">
-                  <option value="openai/gpt-oss-120b">GPT-OSS 120B</option>
-                  <option value="openai/gpt-oss-20b" data-i18n="lightModel">GPT-OSS 20B (mais leve)</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="row row-stack">
-              <div class="row-text">
-                <div class="row-label" data-i18n="latencyTest">Teste de latência</div>
-                <div class="row-hint" data-i18n="latencyTestHint">Usa um áudio curto para medir a latência do Whisper no modo ativo, Chat ou Code.</div>
-              </div>
-              <div>
-                <button class="btn btn-secondary" id="btn-test-groq-audio">
-                  <svg class="icon icon-sm" aria-hidden="true"><use href="#i-beaker"/></svg>
-                  <span data-i18n="measureLatency">Medir latência</span>
-                </button>
-                <div class="test-result" id="groq-test-result" role="status" aria-live="polite">
-                  <svg class="icon icon-sm" id="groq-test-icon" aria-hidden="true"><use href="#i-info"/></svg>
-                  <span id="groq-test-text"></span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="group">
-            <div class="group-head">
-              <span class="group-title">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#i-info"/></svg>
-                <span data-i18n="diagnostics">Diagnóstico</span>
-              </span>
-            </div>
-            <div class="row">
-              <div class="row-text"><div class="row-label" data-i18n="activeShortcut">Atalho global ativo</div></div>
-              <div class="row-control"><kbd id="badge-diag-hotkey">Alt+V</kbd></div>
-            </div>
-            <div class="row">
-              <div class="row-text"><div class="row-label" data-i18n="microphone">Microfone</div></div>
-              <div class="row-control"><span class="badge badge-neutral" id="badge-diag-mic" data-i18n="checking">Verificando</span></div>
-            </div>
-            <div class="row">
-              <div class="row-text"><div class="row-label" data-i18n="textInsertion">Inserção de texto</div></div>
-              <div class="row-control"><span class="badge badge-neutral" id="badge-diag-paste" data-i18n="native">Nativa</span></div>
-            </div>
-          </div>
-        </section>
-
-      </main>
+            </form>
+          </dialog>
+        </div>
+        <h2 data-i18n="diagnostics">Diagnóstico</h2>
+        <div class="row"><span data-i18n="globalShortcut">Atalho global</span><kbd id="badge-diag-hotkey">Alt+V</kbd></div>
+        <div class="row"><span data-i18n="microphone">Microfone</span><span class="badge" id="badge-diag-mic">Verificando</span></div>
+        <div class="row"><span data-i18n="textInsertion">Inserção de texto</span><span id="badge-diag-paste">Nativa</span></div>
+        <div class="row"><span data-i18n="models">Modelos</span><span id="diag-models">Whisper · GPT-OSS</span></div>
+        <div class="row"><div><span data-i18n="lastTiming">Tempo do último ditado</span><p id="dictation-times">Sem dados nesta sessão.</p></div></div>
+      </section>
+    </main>
+    <div id="capture-foot" role="status" hidden>
+      <svg class="icon" id="feedback-icon" aria-hidden="true"><use href="#i-info"/></svg>
+      <span id="lbl-live-feedback"></span>
     </div>
   </div>
 
@@ -1345,9 +340,9 @@
       <button class="orb-core" id="pill-mic-btn" aria-label="Gravar" data-i18n-aria-label="record"></button>
 
       <div class="orb-body">
-        <div class="orb-status" id="btn-pill-status" title="Abrir painel" data-i18n-title="openDashboard" aria-label="Abrir painel" data-i18n-aria-label="openDashboard" role="button" tabindex="0">
+        <div class="orb-status" id="btn-pill-status" title="Abrir painel" data-i18n-title="openDashboard" role="button" tabindex="0">
           <canvas id="pill-visualizer-canvas" width="92" height="36"></canvas>
-          <span class="orb-status-text" id="pill-status-label" data-i18n="ready">Pronto</span>
+          <span class="orb-status-text" id="pill-status-label">Pronto</span>
         </div>
 
         <div class="orb-modes" role="group" aria-label="Modo de voz" data-i18n-aria-label="voiceMode">
@@ -1369,10 +364,10 @@
   <dialog id="language-dialog" aria-labelledby="language-dialog-title">
     <form id="language-form">
       <h1 id="language-dialog-title" data-i18n="chooseLanguage">Escolha o idioma do OrbVoice</h1>
-      <label class="sr-only" for="select-first-language" data-i18n="uiLanguage">Idioma da interface</label>
+      <label for="select-first-language" data-i18n="uiLanguage">Idioma da interface</label>
       <select id="select-first-language"></select>
       <p class="row-hint" id="language-dialog-status" role="status"></p>
-      <button type="submit" class="btn btn-primary" data-i18n="continue">Continuar</button>
+      <button type="submit" class="btn primary" data-i18n="continue">Continuar</button>
     </form>
   </dialog>
 

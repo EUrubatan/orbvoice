@@ -17,6 +17,8 @@ pub struct VoiceProcessRequest {
     pub audio_base64: String,
     pub dictionary: Vec<String>,
     #[serde(default)]
+    pub dictionary_examples: std::collections::HashMap<String, String>,
+    #[serde(default)]
     pub transcription_model: TranscriptionModel,
     #[serde(default)]
     pub dictation_language: DictationLanguage,
@@ -31,6 +33,8 @@ pub struct ProcessResult {
     pub mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refinement_error: Option<GroqError>,
+    pub whisper_ms: u64,
+    pub refine_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -173,6 +177,8 @@ async fn resize_window(
     };
 
     window.set_resizable(true).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    window.set_focusable(true).map_err(|e| e.to_string())?;
     window.set_skip_taskbar(false).map_err(|e| e.to_string())?;
     let _ = window.set_shadow(true);
     // Mesma conta do set_orb_bounds: o zoom de texto do GNOME entra no
@@ -241,6 +247,9 @@ async fn set_orb_bounds(
     // que a animação da cápsula está esperando.
     let leaving_dashboard = state.orb.lock().map(|a| !a.in_orb).unwrap_or(true);
     if leaving_dashboard {
+        // O clique no microfone deve deixar o editor com o foco do teclado.
+        #[cfg(target_os = "linux")]
+        window.set_focusable(false).map_err(|e| e.to_string())?;
         window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
         let _ = window.set_shadow(false);
         // None aqui não zera o mínimo: sem um pedido explícito o GTK cai no
@@ -294,7 +303,7 @@ async fn set_orb_bounds(
         // opaco do GTK atrás do orbe até algo mais disparar o repaint.
         coming_from_dashboard = !anchor.in_orb;
 
-        let default_x = (mon_x + (mon_w * 3) / 4 - phys_w / 2).clamp(min_x, max_x);
+        let default_x = (mon_x + (mon_w * 3) / 4 - phys_w / 2).clamp(min_x, max_x.max(min_x));
         let default_y = (mon_y + mon_h - phys_h - margin).max(mon_y);
 
         target_x = if expanded {
@@ -345,7 +354,10 @@ async fn set_orb_bounds(
     #[cfg(target_os = "linux")]
     {
         let w = window.clone();
-        let (req_w, req_h) = (phys_w.max(1), phys_h.max(1));
+        // O Tauri recebe pixels físicos, o GTK recebe unidades lógicas.
+        // O DPR já inclui a escala do monitor e o zoom do texto.
+        let req = tauri::PhysicalSize::new(phys_w, phys_h).to_logical::<i32>(scale);
+        let (req_w, req_h) = (req.width.max(1), req.height.max(1));
         let _ = window.run_on_main_thread(move || {
             use gtk::prelude::*;
             if let Ok(gtk_win) = w.gtk_window() {
@@ -443,7 +455,7 @@ async fn register_global_hotkey(
     app: AppHandle,
     hotkey: String,
     description: Option<String>,
-) -> Result<bool, String> {
+) -> Result<&'static str, String> {
     use std::str::FromStr;
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
@@ -495,7 +507,7 @@ async fn register_global_hotkey(
             match installed {
                 Ok(()) => {
                     eprintln!("[hotkey] '{}' instalado como tecla personalizada do GNOME", hotkey_str);
-                    return Ok(true);
+                    return Ok("gnome-toggle");
                 }
                 Err(e) => eprintln!("[hotkey] tecla personalizada do GNOME falhou: {e}"),
             }
@@ -529,10 +541,10 @@ async fn register_global_hotkey(
             }
         }
 
-        return Ok(reg.is_ok());
+        return Ok(if reg.is_ok() { "registered" } else { "failed" });
     }
     eprintln!("[hotkey] '{}' não é uma combinação reconhecida", hotkey_str);
-    Ok(false)
+    Ok("failed")
 }
 
 #[tauri::command]
@@ -643,6 +655,34 @@ fn set_orb_anchor_coords(state: tauri::State<'_, AppState>, x: i32, y: i32) -> R
 }
 
 #[tauri::command]
+async fn local_whisper(
+    app: AppHandle,
+    request: orb_whisper::Request,
+) -> Result<serde_json::Value, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("models");
+    let source = if matches!(request, orb_whisper::Request::Import { .. }) {
+        rfd::AsyncFileDialog::new()
+            .add_filter("Whisper GGML", &["bin"])
+            .pick_file()
+            .await
+            .map(|file| file.path().to_owned())
+    } else {
+        None
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        orb_whisper::run(&dir, request, source.as_deref(), |percent| {
+            let _ = app.emit("model-progress", percent);
+        })
+    })
+    .await
+    .map_err(|e| format!("Falha no motor local. {e}"))?
+}
+
+#[tauri::command]
 async fn process_audio_groq(
     state: tauri::State<'_, AppState>,
     request: VoiceProcessRequest,
@@ -656,6 +696,7 @@ async fn process_audio_groq(
         .map_err(|e| GroqError::with_source("groqInvalidAudio", e))?;
 
     // 1. Transcrição com o Whisper selecionado
+    let start = std::time::Instant::now();
     let raw_text = state
         .groq
         .transcribe_audio(
@@ -664,19 +705,24 @@ async fn process_audio_groq(
             request.dictation_language,
             audio_bytes,
             &request.dictionary,
+            &request.dictionary_examples,
         )
         .await?;
 
+    let whisper_ms = start.elapsed().as_millis() as u64;
     if raw_text.is_empty() {
         return Ok(ProcessResult {
             raw: "".to_string(),
             final_output: "".to_string(),
             mode: request.mode,
             refinement_error: None,
+            whisper_ms,
+            refine_ms: None,
         });
     }
 
     // 2. Refinamento em Code Mode com vocabulário protegido
+    let refine_start = std::time::Instant::now();
     let (final_output, refinement_error) = if request.mode == "code" {
         match state
             .groq
@@ -698,6 +744,8 @@ async fn process_audio_groq(
     Ok(ProcessResult {
         raw: raw_text,
         final_output,
+        whisper_ms,
+        refine_ms: (request.mode == "code").then(|| refine_start.elapsed().as_millis() as u64),
         mode: request.mode,
         refinement_error,
     })
@@ -728,7 +776,7 @@ async fn test_groq_latency(
 /// receber o texto ao final, antes que qualquer clique na UI do Open Voice
 /// Shell mude o foco do Windows.
 #[tauri::command]
-fn capture_target_window(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+fn capture_target_window(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<isize, String> {
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -751,19 +799,34 @@ fn capture_target_window(app: AppHandle, state: tauri::State<'_, AppState>) -> R
         }
     }
     #[cfg(not(target_os = "windows"))]
-    {
-        let _ = state;
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_always_on_top(true);
-        }
-    }
-    Ok(())
+    let _ = app;
+    let target = state.target_window.lock().map_err(|_| "Janela de destino indisponível")?;
+    Ok(*target)
 }
 
 #[tauri::command]
-async fn insert_text_flow(state: tauri::State<'_, AppState>, text: String) -> Result<(), String> {
-    let target_hwnd = state.target_window.lock().map(|g| *g).unwrap_or(0);
-    paste::insert_text_flow(&text, target_hwnd).await
+async fn copy_text(text: String) -> Result<(), String> {
+    paste::copy_only(text).await
+}
+
+#[tauri::command]
+async fn insert_text_flow(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    text: String,
+    target_window: Option<isize>,
+) -> Result<&'static str, String> {
+    let target = target_window.unwrap_or_else(|| state.target_window.lock().map(|g| *g).unwrap_or(0));
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+    #[cfg(target_os = "linux")]
+    if app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(true)) {
+        // O painel está em foco. Ctrl+V aqui poderia atingir um campo do próprio app.
+        paste::copy_only(text).await?;
+        return Ok("copied");
+    }
+    paste::insert_text_flow(&text, target).await?;
+    Ok("sent")
 }
 
 // ---------------------------------------------------------------------------
@@ -1121,6 +1184,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            copy_text,
             insert_text_flow,
             capture_target_window,
             resize_window,
@@ -1138,6 +1202,7 @@ pub fn run() {
             set_tray_labels,
             register_global_hotkey,
             set_recording_cancel_hotkey,
+            local_whisper,
             process_audio_groq,
             test_groq_latency,
             debug_log

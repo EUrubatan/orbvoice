@@ -5,7 +5,12 @@
 
 const IS_TAURI_ENV = typeof window.__TAURI_INTERNALS__ !== 'undefined' || typeof window.__TAURI__ !== 'undefined';
 
-const tauriInvoke = async (cmd, args = {}) => {
+const electron = window.orbDesktop;
+const hasDesktop = IS_TAURI_ENV || Boolean(electron);
+// O WebKitGTK pode abrir o portal de câmera até para enumerar apenas as entradas de áudio.
+const listMicsOnRequest = IS_TAURI_ENV && /Linux/i.test(navigator.userAgent);
+const desktopInvoke = async (cmd, args = {}) => {
+  if (electron) return electron.invoke(cmd, args);
   if (window.__TAURI__?.core?.invoke) return window.__TAURI__.core.invoke(cmd, args);
   if (window.__TAURI_INTERNALS__?.invoke) return window.__TAURI_INTERNALS__.invoke(cmd, args);
   console.warn(`[Tauri IPC ausente] '${cmd}' ignorado.`);
@@ -15,11 +20,14 @@ const tauriInvoke = async (cmd, args = {}) => {
 const VOICE_MODES = Object.freeze({ CODE: 'code', CHAT: 'chat' });
 const HOTKEY_MODES = Object.freeze({ TOGGLE: 'toggle', PTT: 'ptt' });
 
-// Geometria das janelas. O orbe reserva 8px de folga em cada lado para a sombra
-// projetar dentro dos limites da janela transparente.
-const ORB_PAD = 8;
-const ORB_COLLAPSED = { width: 48 + ORB_PAD * 2, height: 48 + ORB_PAD * 2 };
-const ORB_EXPANDED = { width: 300 + ORB_PAD * 2, height: 48 + ORB_PAD * 2 };
+// A janela nativa inclui a folga para a aura em volta do botão.
+const orbStyle = getComputedStyle(document.documentElement);
+const ORB_PAD = parseInt(orbStyle.getPropertyValue('--orb-pad'), 10);
+const ORB_SIZE = parseInt(orbStyle.getPropertyValue('--orb-size'), 10);
+const ORB_WIDTH = parseInt(orbStyle.getPropertyValue('--orb-width'), 10);
+const ORB_SIDE = ORB_SIZE + ORB_PAD * 2;
+const ORB_COLLAPSED = { width: ORB_SIDE, height: ORB_SIDE };
+const ORB_EXPANDED = { width: ORB_WIDTH + ORB_PAD * 2, height: ORB_SIDE };
 const DASHBOARD = { width: 900, height: 620 };
 
 const DEFAULT_WORDS = [
@@ -38,24 +46,34 @@ const DEFAULT_WORDS = [
 // ---------------------------------------------------------------------------
 let currentMode = VOICE_MODES.CODE;
 let groqApiKey = '';
+let preferredLanguage = null;
+let uiLanguage = 'pt-BR';
+const t = I18n.translate;
+let provider = 'groq';
+let localModel = 'base';
+let localModels = [];
+let modelAction = '';
 let hotkey = 'Alt+V';
 let hotkeyMode = HOTKEY_MODES.TOGGLE;
 let customDictionary = [...DEFAULT_WORDS];
+let dictionaryExamples = new Map();
+let editingTerm = null;
 let historyLog = [];
-let stats = { words: 0, sessions: 0, lastWpm: 0 };
+let stats = { words: 0, sessions: 0, lastWpm: null };
 let startInOrb = true;
 let savedOrbX = null;
 let savedOrbY = null;
-let uiLanguage = 'pt-BR';
-let preferredLanguage = null;
 
 const MIN_RECORDING_SEC = 0.6;
 const MIN_RMS_THRESHOLD = 0.01;
-const AUDIO_BUFFER_FRAMES = 1024;
-const RECORDING_TAIL_MS = 180;
 
 let historySearchQuery = '';
 let historyFilterMode = 'all';
+let recordingTarget = null;
+let deliveryQueue = Promise.resolve();
+let pendingJobs = 0;
+let statusTimer = null;
+let gnomeToggle = false;
 let lastTranscribedText = '';
 
 let isRecording = false;
@@ -100,11 +118,15 @@ const btnExpandDashboard = $('btn-expand-dashboard');
 
 const mainMicBtn = $('main-mic-btn');
 const mainVisualizer = $('main-visualizer');
-const badgeActiveMode = $('badge-active-mode');
+const voiceButtons = document.querySelectorAll('[data-voice]');
+const recordingTime = $('recording-time');
+const inputLevel = $('input-level');
+const liveWave = $('live-wave')?.getContext('2d');
+const recentList = $('recent-list');
 const captureFoot = $('capture-foot');
 const feedbackIcon = $('feedback-icon');
 const lblLiveFeedback = $('lbl-live-feedback');
-const lblSidebarHotkey = $('lbl-sidebar-hotkey');
+const hotkeyInline = $('lbl-hotkey-inline');
 
 const orbEl = $('orb');
 const orbView = $('orb-view');
@@ -117,14 +139,10 @@ const pillBtnCode = $('pill-btn-code');
 const pillBtnChat = $('pill-btn-chat');
 const btnOrbCopy = $('btn-orb-copy');
 
-const selectDefaultMode = $('select-default-mode');
-const selectDictationLanguage = $('select-dictation-language');
-const selectUiLanguage = $('select-ui-language');
 const checkStartInOrb = $('check-start-in-orb');
 const selectHotkeyMode = $('select-hotkey-mode');
 const inputHotkey = $('input-hotkey');
 const btnRecordShortcut = $('btn-record-shortcut');
-const btnSaveShortcutSettings = $('btn-save-shortcut-settings');
 const hotkeyInstructionLbl = $('hotkey-instruction-lbl');
 
 const selectMicDevice = $('select-mic-device');
@@ -132,8 +150,12 @@ const barVuMeter = $('bar-vu-meter');
 const btnVuTest = $('btn-vu-test');
 const btnReloadMics = $('btn-reload-mics');
 
+const termSearch = $('term-search');
 const inputNewTag = $('input-new-tag');
-const btnSubmitTag = $('btn-submit-tag');
+const inputTagExample = $('input-tag-example');
+const dictionaryForm = $('dictionary-form');
+const tagAction = $('tag-action');
+const btnCancelTag = $('btn-cancel-tag');
 const listDictionaryTags = $('list-dictionary-tags');
 const badgeDictCount = $('badge-dict-count');
 
@@ -144,11 +166,15 @@ const btnFilterChat = $('btn-filter-chat');
 const listHistoryCards = $('list-history-cards');
 const btnWipeHistory = $('btn-wipe-history');
 
-const inputGroqKey = $('input-groq-key');
-const btnConfirmGroqKey = $('btn-confirm-groq-key');
+const providerButtons = document.querySelectorAll('[data-provider]');
+const localSelect = $('local-model');
+const selectUiLanguage = $('select-ui-language');
+const selectDictationLanguage = $('select-dictation-language');
 const selectChatTranscriptionModel = $('select-chat-transcription-model');
 const selectCodeTranscriptionModel = $('select-code-transcription-model');
 const selectCodeModel = $('select-code-model');
+const inputGroqKey = $('input-groq-key');
+const keyForm = $('key-form');
 const btnTestGroqAudio = $('btn-test-groq-audio');
 const groqTestResult = $('groq-test-result');
 const groqTestIcon = $('groq-test-icon');
@@ -187,6 +213,7 @@ async function loadSettings() {
     code_transcription_model: localStorage.getItem('code_transcription_model'),
     code_model: localStorage.getItem('code_model'),
     dictation_language: localStorage.getItem('dictation_language'),
+    ui_language: localStorage.getItem('ui_language'),
     voice_mode: localStorage.getItem('voice_mode') || '',
     active_hotkey: localStorage.getItem('active_hotkey') || '',
     hotkey_mode: localStorage.getItem('hotkey_mode') || '',
@@ -194,26 +221,28 @@ async function loadSettings() {
     orb_x: localStorage.getItem('orb_x'),
     orb_y: localStorage.getItem('orb_y'),
     custom_dictionary: safeParse(localStorage.getItem('custom_dictionary'), null),
-    ui_language: localStorage.getItem('ui_language'),
+    dictionary_examples: safeParse(localStorage.getItem('dictionary_examples'), null),
   };
 
   let disk = {};
   if (IS_TAURI_ENV) {
     try {
-      disk = (await tauriInvoke('load_config')) || {};
+      disk = (await desktopInvoke('load_config')) || {};
     } catch (err) {
       console.warn('Não foi possível ler config.json:', err);
     }
   }
 
   const installerLanguage = IS_TAURI_ENV && !I18n.supported(disk.ui_language) && !I18n.supported(cache.ui_language)
-    ? await tauriInvoke('installer_language').catch(() => null)
+    ? await desktopInvoke('installer_language').catch(() => null)
     : null;
   preferredLanguage = [disk.ui_language, cache.ui_language, installerLanguage].find(I18n.supported) ?? null;
   uiLanguage = preferredLanguage ?? I18n.systemLocale(navigator.languages || [navigator.language]);
 
   // Disco vence o cache: é o que sobrevive a uma limpeza do webview.
   groqApiKey = String(disk.groq_api_key || cache.groq_api_key || '').trim();
+  provider = (disk.transcription_provider ?? localStorage.getItem('transcription_provider')) === 'local' ? 'local' : 'groq';
+  localModel = disk.local_model || localStorage.getItem('local_model') || 'base';
   loadSelectPreference(selectChatTranscriptionModel, disk.transcription_model ?? cache.transcription_model);
   loadSelectPreference(selectCodeTranscriptionModel,
     disk.code_transcription_model ?? cache.code_transcription_model ?? selectChatTranscriptionModel.value);
@@ -226,7 +255,7 @@ async function loadSettings() {
     ? Boolean(disk.start_in_orb)
     : cache.start_in_orb !== null
     ? cache.start_in_orb === 'true'
-    : true; // Padrão: inicia direto no modo orbe
+    : IS_TAURI_ENV; // O Electron abre o painel na primeira execução.
 
   const rawX = disk.orb_x ?? cache.orb_x;
   const rawY = disk.orb_y ?? cache.orb_y;
@@ -242,26 +271,42 @@ async function loadSettings() {
       // Precisa terminar antes de init() chamar switchToOrbMode(), senão o
       // primeiro set_orb_bounds pode chegar no Rust antes da âncora estar
       // gravada e a janela nasce na posição padrão em vez da salva.
-      await tauriInvoke('set_orb_anchor_coords', { x: savedOrbX, y: savedOrbY }).catch(() => {});
+      await desktopInvoke('set_orb_anchor_coords', { x: savedOrbX, y: savedOrbY }).catch(() => {});
     }
   }
 
-  const dict = Array.isArray(disk.custom_dictionary) ? disk.custom_dictionary : cache.custom_dictionary;
-  customDictionary = Array.isArray(dict) && dict.length ? dict : [...DEFAULT_WORDS];
+  // Os exemplos pertencem ao mesmo perfil que os termos, inclusive se a lista estiver vazia.
+  const profile = Array.isArray(disk.custom_dictionary) ? disk : cache;
+  customDictionary = Array.isArray(profile.custom_dictionary)
+    ? profile.custom_dictionary.filter(word => typeof word === 'string' && word.trim())
+    : [...DEFAULT_WORDS];
+  dictionaryExamples = new Map();
+  for (const word of customDictionary) {
+    const example = profile.dictionary_examples?.[word];
+    if (typeof example === 'string' && example.includes(word)) dictionaryExamples.set(word, example);
+  }
 
   historyLog = safeParse(localStorage.getItem('voice_history'), []) || [];
-  stats = safeParse(localStorage.getItem('voice_stats'), null) || { words: 0, sessions: 0, lastWpm: 0 };
+  const savedStats = safeParse(localStorage.getItem('voice_stats'), null);
+  // A velocidade antiga era limitada e usava o texto traduzido. Só os totais são recuperáveis.
+  stats = {
+    words: savedStats?.words || 0,
+    sessions: savedStats?.sessions || 0,
+    lastWpm: savedStats?.version === 2 ? savedStats.lastWpm : null,
+  };
 
   syncLocalCache();
 }
 
 function syncLocalCache() {
-  if (preferredLanguage) localStorage.setItem('ui_language', preferredLanguage);
   localStorage.setItem('groq_api_key', groqApiKey);
+  localStorage.setItem('transcription_provider', provider);
+  localStorage.setItem('local_model', localModel);
   localStorage.setItem('transcription_model', selectChatTranscriptionModel.value);
   localStorage.setItem('code_transcription_model', selectCodeTranscriptionModel.value);
   localStorage.setItem('code_model', selectCodeModel.value);
   localStorage.setItem('dictation_language', selectDictationLanguage.value);
+  if (preferredLanguage) localStorage.setItem('ui_language', preferredLanguage);
   localStorage.setItem('voice_mode', currentMode);
   localStorage.setItem('active_hotkey', hotkey);
   localStorage.setItem('hotkey_mode', hotkeyMode);
@@ -271,6 +316,7 @@ function syncLocalCache() {
     localStorage.setItem('orb_y', String(savedOrbY));
   }
   localStorage.setItem('custom_dictionary', JSON.stringify(customDictionary));
+  localStorage.setItem('dictionary_examples', JSON.stringify(Object.fromEntries(dictionaryExamples)));
 }
 
 let persistTimer = null;
@@ -278,6 +324,9 @@ let pendingConfigWrite = Promise.resolve();
 function writeSettings() {
   const cfg = {
     groq_api_key: groqApiKey,
+    transcription_provider: provider,
+    local_model: localModel,
+    dictionary_examples: Object.fromEntries(dictionaryExamples),
     transcription_model: selectChatTranscriptionModel.value,
     code_transcription_model: selectCodeTranscriptionModel.value,
     code_model: selectCodeModel.value,
@@ -294,7 +343,7 @@ function writeSettings() {
     cfg.orb_y = savedOrbY;
   }
   pendingConfigWrite = pendingConfigWrite.catch(() => {})
-    .then(() => tauriInvoke('save_config', { config: cfg }));
+    .then(() => desktopInvoke('save_config', { config: cfg }));
   return pendingConfigWrite;
 }
 
@@ -311,11 +360,23 @@ function applyUiLanguage(language) {
   uiLanguage = language;
   I18n.apply(language);
   selectUiLanguage.value = language;
-  if (isCapturingShortcut) inputHotkey.value = I18n.translate('pressKeys');
+  renderProvider();
+  updateShortcutHint();
+  updateMonitor();
+  renderRecents();
+  renderDictionaryTags();
+  tagAction.textContent = t(editingTerm ? 'save' : 'add');
+  btnVuTest.textContent = t(isTestingVu ? 'stop' : 'test');
+  if (!selectMicDevice.value || selectMicDevice.value === 'default') $('selected-mic').textContent = t('defaultMic');
+  badgeDiagMic.textContent = $('selected-mic').textContent;
+  if (!$('dictation-times').hasAttribute('data-i18n')) $('dictation-times').textContent = t('noTiming');
+  $('badge-diag-paste').textContent = t(electron && !/Windows/i.test(navigator.userAgent) ? 'clipboard' : 'native');
+  if (isCapturingShortcut) inputHotkey.value = t('pressKeys');
+  else hotkeyInstructionLbl.textContent = t('shortcutHint');
   updateStatsDisplay();
   renderHistoryList();
   if (IS_TAURI_ENV) {
-    tauriInvoke('set_tray_labels', {
+    desktopInvoke('set_tray_labels', {
       open: I18n.translate('openDashboard'),
       orb: I18n.translate('orbMode'),
       quit: I18n.translate('quit'),
@@ -356,7 +417,7 @@ function setupLanguagePicker() {
     }
   });
 
-  if (preferredLanguage) return;
+  if (preferredLanguage || !IS_TAURI_ENV) return;
   firstLanguage.value = uiLanguage;
   firstLanguage.addEventListener('change', () => applyUiLanguage(firstLanguage.value));
   dialog.addEventListener('cancel', (event) => event.preventDefault());
@@ -397,182 +458,172 @@ function setStatusIcon(svgEl, status) {
   if (use) use.setAttribute('href', `#${STATUS_ICON[status] || 'i-info'}`);
 }
 
-function setFeedback(key, status = 'info', values) {
-  if (!lblLiveFeedback) return;
-  I18n.text(lblLiveFeedback, key, values);
-  if (captureFoot) captureFoot.dataset.status = status;
+let feedbackTimer;
+function setFeedback(message, status = 'info') {
+  if (!lblLiveFeedback || isOrbMode) return;
+  clearTimeout(feedbackTimer);
+  captureFoot.hidden = false;
+  captureFoot.dataset.status = status;
   setStatusIcon(feedbackIcon, status);
+  lblLiveFeedback.textContent = message;
+  feedbackTimer = setTimeout(() => {
+    captureFoot.hidden = true;
+  }, status === 'error' || status === 'warn' ? 6000 : 2600);
 }
 
-function setHotkeyHint() {
-  if (!lblLiveFeedback || isRecording) return;
-  const kbd = document.createElement('kbd');
-  kbd.id = 'lbl-hotkey-inline';
-  kbd.textContent = hotkey;
-  I18n.text(lblLiveFeedback, 'hotkeyHint', { hotkey: kbd });
-  if (captureFoot) captureFoot.dataset.status = 'idle';
-  setStatusIcon(feedbackIcon, 'idle');
+function updateShortcutHint() {
+  const hold = hotkeyMode === HOTKEY_MODES.PTT;
+  if (hotkeyInline) hotkeyInline.textContent = hotkey;
+  if ($('shortcut-keys')) {
+    $('shortcut-keys').textContent = hotkey;
+    $('shortcut-instruction').textContent = hold && !gnomeToggle && !electron
+      ? t('holdHint')
+      : t('toggleHint');
+  }
+  updateRecordButton();
+  if ($('hotkey-mode-hint')) {
+    $('hotkey-mode-hint').textContent = !hold
+      ? t('toggleApplied')
+      : gnomeToggle || electron
+        ? t('gnomeHint')
+        : t('holdApplied');
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Navegação e janelas
 // ---------------------------------------------------------------------------
 function switchTab(tabId) {
-  navItems.forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
+  if (captureFoot) captureFoot.hidden = true;
+  if (isTestingVu && tabId !== 'preferences') stopVuTest();
+  if (isCapturingShortcut) endShortcutCapture();
+  if (tabId === 'history') renderHistoryList();
+  navItems.forEach((button) => {
+    const active = button.dataset.tab === tabId;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   tabSections.forEach((s) => s.classList.toggle('active', s.id === `tab-${tabId}`));
+  if (tabId === 'dictation') {
+    renderRecents();
+    resizeCanvases();
+  }
 }
 
 // Manda uma linha para o stderr do processo (`[page] ...`). O console do
 // WebKit não aparece em lugar nenhum no build de release, então este é o único
 // jeito de o comportamento do orbe deixar rastro em log.
 function pageLog(msg) {
-  if (IS_TAURI_ENV) tauriInvoke('debug_log', { msg }).catch(() => {});
+  if (IS_TAURI_ENV) desktopInvoke('debug_log', { msg }).catch(() => {});
 }
 
-// Instante do último pedido de redimensionar a janela do orbe. O GDK sintetiza
-// um leave/enter falso logo depois de cada mudança de geometria; só um
-// `mouseleave` perto desse instante é suspeito.
-let orbResizeAt = 0;
-
 function queueOrbBounds(size, expanded) {
-  orbResizeAt = performance.now();
-  if (!IS_TAURI_ENV) return;
+  if (!hasDesktop) return;
   orbBoundsChain = orbBoundsChain
-    .then(() => tauriInvoke('set_orb_bounds', { width: size.width, height: size.height, expanded, dpr: window.devicePixelRatio || 1 }))
+    .then(() => desktopInvoke('set_orb_bounds', { width: size.width, height: size.height, expanded, dpr: window.devicePixelRatio || 1 }))
     .catch((err) => console.warn('set_orb_bounds falhou:', err));
 }
 
-// A janela do SO precisa ser sempre a maior das duas durante a animação, senão
-// ela corta a cápsula. Ao abrir, a janela cresce primeiro; ao fechar, ela só
-// encolhe depois que a cápsula terminou de recolher.
-const ORB_ANIM_MS = 340;
+// Os controles são independentes da gravação. O anel continua reagindo
+// à voz com a cápsula fechada, mesmo quando não chega um evento de saída.
+const ORB_IDLE_MS = 1500;
+const ORB_LEAVE_MS = 160;
+let orbLastPointer = null;
 
 function expandOrb() {
+  if (!isOrbMode) return;
   clearTimeout(orbCollapseTimer);
-  if (isOrbExpanded) return;
-  isOrbExpanded = true;
-  queueOrbBounds(ORB_EXPANDED, true);
-  if (orbEl) orbEl.classList.add('expanded');
+  if (!isOrbExpanded) {
+    isOrbExpanded = true;
+    queueOrbBounds(ORB_EXPANDED, true);
+    revealOrbControls();
+  }
+  collapseOrb(ORB_IDLE_MS);
 }
 
-function collapseOrb(delay = 120, force = false) {
-  clearTimeout(orbCollapseTimer);
-  orbCollapseTimer = setTimeout(() => {
-    if (!isOrbMode || (isRecording && !force)) {
-      pageLog(`collapse abortado: orbMode=${isOrbMode} recording=${isRecording}`);
-      return;
-    }
-    isOrbExpanded = false;
-    stopOrbIdleCollapse();
-    if (orbEl) orbEl.classList.remove('expanded');
-    orbCollapseTimer = setTimeout(() => {
-      if (!isOrbMode || (isRecording && !force)) return;
-      queueOrbBounds(ORB_COLLAPSED, false);
-    }, 200);
-  }, delay);
-}
-
-// Histerese do hover: ver o comentário onde os ouvintes são registrados.
-const ORB_HOVER_GRACE_MS = 180;
-const ORB_RESIZE_SETTLE_MS = 700;
-let orbPointerInside = false;
-let orbHoverTimer = null;
-
-// Rede de segurança do recolhimento. Todo o resto depende de o Wayland entregar
-// um `mouseleave` ou um `blur` que às vezes simplesmente não chega, e aí a
-// cápsula fica aberta para sempre. Este relógio não depende de evento nenhum:
-// enquanto o ponteiro se mexe sobre o orbe ele é rearmado, e quando para de ser
-// rearmado a cápsula recolhe sozinha.
-const ORB_IDLE_COLLAPSE_MS = 1500;
-// Limite duro: se nem o `:hover` do CSS estiver confiável, recolhe assim mesmo.
-const ORB_IDLE_HARD_MS = 6000;
-let orbIdleTimer = null;
-let orbLastPointerAt = 0;
-
-function stopOrbIdleCollapse() {
-  clearInterval(orbIdleTimer);
-  orbIdleTimer = null;
-}
-
-function armOrbIdleCollapse() {
-  stopOrbIdleCollapse();
-  orbLastPointerAt = performance.now();
-  orbIdleTimer = setInterval(() => {
-    if (!isOrbMode || !isOrbExpanded || isRecording) return;
-    const idle = performance.now() - orbLastPointerAt;
-    if (idle < ORB_IDLE_COLLAPSE_MS) return;
-    const hovering = orbEl && orbEl.matches(':hover');
-    const focused = orbView && orbView.contains(document.activeElement) && document.hasFocus();
-    if ((hovering || focused) && idle < ORB_IDLE_HARD_MS) return;
-    pageLog(`recolhe por inatividade: ${Math.round(idle)}ms hover=${hovering} foco=${focused}`);
-    stopOrbIdleCollapse();
-    orbPointerInside = false;
-    collapseOrb(0);
-  }, 250);
-}
-
-function orbPointerEnter() {
-  orbPointerInside = true;
-  orbLastPointerAt = performance.now();
-  clearTimeout(orbHoverTimer);
-  if (isOrbMode) {
-    expandOrb();
-    if (!orbIdleTimer) armOrbIdleCollapse();
+function revealOrbControls() {
+  // O compositor pode levar mais de um quadro para aumentar o viewport.
+  if (isOrbMode && isOrbExpanded && window.innerWidth >= ORB_EXPANDED.width - 2) {
+    orbEl?.classList.add('expanded');
   }
 }
 
-function scheduleOrbHoverCollapse() {
-  clearTimeout(orbHoverTimer);
-  orbHoverTimer = setTimeout(() => {
-    if (!isOrbMode || orbPointerInside) return;
-    if (orbView && orbView.contains(document.activeElement) && document.hasFocus()) return;
-    collapseOrb(0);
-  }, ORB_HOVER_GRACE_MS);
+function collapseOrb(delay = 0) {
+  if (!hasDesktop || !isOrbMode || !isOrbExpanded) return;
+  clearTimeout(orbCollapseTimer);
+  orbCollapseTimer = setTimeout(() => {
+    isOrbExpanded = false;
+    orbEl?.classList.remove('expanded');
+    // Aguarda o recorte CSS de 150 ms antes de reduzir a janela nativa.
+    orbCollapseTimer = setTimeout(() => {
+      if (isOrbMode && !isOrbExpanded) queueOrbBounds(ORB_COLLAPSED, false);
+    }, 160);
+  }, delay);
 }
 
-// Clicar em outra janela. O ponteiro está fora do orbe por definição, mas no
-// Wayland o `mouseleave` correspondente nem sempre chega: sem zerar
-// `orbPointerInside` à mão, o guarda de `scheduleOrbHoverCollapse` abortava e a
-// cápsula ficava aberta para sempre depois de um clique fora.
+function orbPointerMove(e) {
+  if (!isOrbMode || orbDragMoved || e.buttons) return;
+  // O GTK pode emitir enter/move na mesma posição ao mudar a geometria.
+  // Esses eventos não devem reabrir o orbe sob o mouse parado.
+  if (orbLastPointer && orbLastPointer.x === e.screenX && orbLastPointer.y === e.screenY) {
+    if (isOrbExpanded && e.type === 'mouseenter') collapseOrb(ORB_IDLE_MS);
+    return;
+  }
+  orbLastPointer = { x: e.screenX, y: e.screenY };
+  // A margem transparente é só para a aura, não para acionar o hover.
+  const center = ORB_SIDE / 2;
+  if (!isOrbExpanded && Math.hypot(e.clientX - center, e.clientY - center) > ORB_SIZE / 2) return;
+  expandOrb();
+}
+
+function orbPointerLeave() {
+  // Pequena tolerância ao par leave/enter gerado pelo GTK na expansão.
+  collapseOrb(ORB_LEAVE_MS);
+}
+
 function orbFocusLost() {
-  orbPointerInside = false;
-  clearTimeout(orbHoverTimer);
-  pageLog(`blur: orbMode=${isOrbMode} expandido=${isOrbExpanded} recording=${isRecording}`);
-  if (!isOrbMode) return;
-  // Perder o foco logo depois de um redimensionamento pode ser efeito do
-  // próprio resize, não um clique fora; só nesse caso vale o período de graça.
-  if (performance.now() - orbResizeAt < ORB_RESIZE_SETTLE_MS) scheduleOrbHoverCollapse();
-  else collapseOrb(0);
+  collapseOrb();
 }
 
 function switchToOrbMode() {
-  if ($('language-dialog').open) return;
+  if (isTestingVu) stopVuTest();
+  if (isCapturingShortcut) endShortcutCapture();
+  if (captureFoot) captureFoot.hidden = true;
+  orbLastPointer = null;
   isOrbMode = true;
   isOrbExpanded = false;
   clearTimeout(orbCollapseTimer);
   document.body.classList.add('orb-mode');
   if (orbEl) orbEl.classList.remove('expanded');
   queueOrbBounds(ORB_COLLAPSED, false);
+  if (!hasDesktop) {
+    orbView.classList.add('preview');
+    isOrbExpanded = true;
+    orbEl.classList.add('expanded');
+  }
   updateOrbStatus();
   resizeCanvases();
-  startOrbParticles();
+  startOrbAura();
 }
 
 function switchToDashboardMode(targetTab = null) {
+  if (isOrbMode && !listMicsOnRequest) loadAudioInputDevices(true);
   isOrbMode = false;
+  orbLastPointer = null;
   isOrbExpanded = false;
   clearTimeout(orbCollapseTimer);
-  clearTimeout(orbHoverTimer);
-  orbPointerInside = false;
   document.body.classList.remove('orb-mode');
   if (targetTab) switchTab(targetTab);
-  if (IS_TAURI_ENV) {
+  else if ($('tab-history')?.classList.contains('active')) renderHistoryList();
+  else renderRecents();
+  if (hasDesktop) {
     orbBoundsChain = orbBoundsChain
-      .then(() => tauriInvoke('resize_window', { width: DASHBOARD.width, height: DASHBOARD.height, alwaysOnTop: false, dpr: window.devicePixelRatio || 1 }))
+      .then(() => desktopInvoke('resize_window', { width: DASHBOARD.width, height: DASHBOARD.height, alwaysOnTop: false, dpr: window.devicePixelRatio || 1 }))
       .catch((err) => console.warn('resize_window falhou:', err));
   }
   resizeCanvases();
-  stopOrbParticles();
+  stopOrbAura();
 }
 
 // O orbe recolhido tem 48px e o botão do microfone ocupa quase tudo, então não
@@ -583,9 +634,13 @@ const DRAG_THRESHOLD_PX = 4;
 let orbDragArmed = false;
 let orbDragMoved = false;
 let orbDragOrigin = { x: 0, y: 0 };
-// Fora do Windows, mouseup/blur salvam a posição apenas depois de um arrasto.
+// Um arrasto de verdade começou e a posição final ainda não foi gravada. No
+// Windows o startDragging só resolve ao soltar; no Linux ele volta na hora e
+// quem marca o fim é o mouseup/blur. Sem esta marca, qualquer clique (até no
+// painel grande) gravava a posição da janela como âncora do orbe.
 let orbDragPendingSave = false;
-const IS_WINDOWS = /Windows/i.test(navigator.userAgent);
+// Só no Windows o startDragging espera o usuário soltar (laço modal do DWM).
+const DRAG_RESOLVES_ON_DROP = /Windows/i.test(navigator.userAgent);
 
 async function startWindowDrag() {
   try {
@@ -594,7 +649,7 @@ async function startWindowDrag() {
       await api.getCurrentWindow().startDragging();
       return;
     }
-    await tauriInvoke('plugin:window|start_dragging', { label: 'main' });
+    await desktopInvoke('plugin:window|start_dragging', { label: 'main' });
   } catch (err) {
     console.warn('startDragging falhou:', err);
   }
@@ -615,13 +670,13 @@ function rememberOrbPosition(pos) {
 }
 
 async function endOrbDrag() {
-  if (IS_WINDOWS && orbDragMoved) return;
+  if (IS_TAURI_ENV && DRAG_RESOLVES_ON_DROP && orbDragMoved) return;
   finishOrbDrag();
   if (!orbDragPendingSave) return;
   orbDragPendingSave = false;
   if (IS_TAURI_ENV && isOrbMode) {
     try {
-      rememberOrbPosition(await tauriInvoke('save_orb_position'));
+      rememberOrbPosition(await desktopInvoke('save_orb_position'));
     } catch (err) {
       console.warn('save_orb_position falhou:', err);
     }
@@ -632,7 +687,7 @@ function setupOrbDragging() {
   if (!orbEl) return;
 
   orbEl.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || !isOrbMode || (IS_WINDOWS && orbDragMoved)) return;
+    if (e.button !== 0 || !isOrbMode || (DRAG_RESOLVES_ON_DROP && orbDragMoved)) return;
     // A cápsula expandida é só botão colado em botão (status, code/chat,
     // copiar, engrenagem) — sem espaço em branco. Armar o arrasto neles faz
     // qualquer tremor do mouse acima do limiar engolir o clique antes de
@@ -646,16 +701,25 @@ function setupOrbDragging() {
   });
 
   window.addEventListener('mousemove', (e) => {
+    if (electron && orbDragMoved && e.buttons === 1) {
+      electron.moveOrb(e.screenX - orbDragOrigin.x, e.screenY - orbDragOrigin.y);
+      orbDragOrigin = { x: e.screenX, y: e.screenY };
+      return;
+    }
     if (!orbDragArmed || orbDragMoved) return;
     const dist = Math.hypot(e.screenX - orbDragOrigin.x, e.screenY - orbDragOrigin.y);
     if (dist < DRAG_THRESHOLD_PX) return;
     orbDragMoved = true;
     orbDragArmed = false;
     orbEl.classList.add('dragging');
-    if (IS_WINDOWS && IS_TAURI_ENV) {
+    if (electron) {
+      orbDragOrigin = { x: e.screenX, y: e.screenY };
+      return;
+    }
+    if (DRAG_RESOLVES_ON_DROP && IS_TAURI_ENV) {
       // Expansão e recolhimento usam a mesma fila e esperam pela nova âncora.
       orbBoundsChain = orbBoundsChain
-        .then(() => tauriInvoke('drag_orb_windows'))
+        .then(() => desktopInvoke('drag_orb_windows'))
         .then(rememberOrbPosition)
         .catch((err) => console.warn('Arrasto do orbe falhou:', err))
         .finally(finishOrbDrag);
@@ -679,25 +743,24 @@ function setupOrbDragging() {
   }, true);
 }
 
-function updateOrbStatus(messageKey = null) {
+function updateOrbStatus(customText = null) {
   if (!pillStatusLabel) return;
-  if (messageKey) {
-    I18n.text(pillStatusLabel, messageKey);
+  if (customText) {
+    pillStatusLabel.textContent = customText;
     pillStatusLabel.dataset.status = 'info';
     return;
   }
-  if (!groqApiKey) {
-    I18n.text(pillStatusLabel, 'missingKey');
+  if (!canDictate()) {
+    pillStatusLabel.textContent = provider === 'local' ? t('install') : t('setup');
     pillStatusLabel.dataset.status = 'warn';
     return;
   }
   if (isRecording) {
-    I18n.text(pillStatusLabel, 'recording');
+    pillStatusLabel.textContent = t('recording');
     pillStatusLabel.dataset.status = 'rec';
     return;
   }
-  pillStatusLabel.removeAttribute('data-i18n');
-  pillStatusLabel.textContent = hotkey;
+  pillStatusLabel.textContent = pendingJobs ? t('transcribing') : hotkey;
   pillStatusLabel.dataset.status = 'info';
 }
 
@@ -717,13 +780,15 @@ function transcriptionModelForMode(mode) {
 function updateModeBadges() {
   const isCode = currentMode === VOICE_MODES.CODE;
   document.body.dataset.mode = currentMode;
-  if (badgeActiveMode) {
-    badgeActiveMode.textContent = isCode ? 'Code' : 'Chat';
-    badgeActiveMode.className = `badge ${isCode ? 'badge-code' : 'badge-chat'}`;
+  voiceButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.voice === currentMode)));
+  if ($('mode-description')) {
+    $('mode-description').textContent = isCode
+      ? provider === 'local' ? t('localCode')
+        : t('codeHint')
+      : t('chatHint');
   }
   if (pillBtnCode) pillBtnCode.classList.toggle('active', isCode);
   if (pillBtnChat) pillBtnChat.classList.toggle('active', !isCode);
-  if (selectDefaultMode) selectDefaultMode.value = currentMode;
 }
 
 // ---------------------------------------------------------------------------
@@ -738,9 +803,12 @@ function setupMicTriggers(btn) {
   let held = false;
 
   btn.addEventListener('click', () => {
-    if (hotkeyMode === HOTKEY_MODES.TOGGLE) toggleRecording();
+    if (!canDictate() && !isRecording) {
+      focusSetup();
+    } else if (hotkeyMode === HOTKEY_MODES.TOGGLE) toggleRecording();
   });
   btn.addEventListener('mousedown', () => {
+    if (!canDictate()) return;
     if (hotkeyMode !== HOTKEY_MODES.PTT || isRecording || recordingStarting) return;
     held = true;
     startRecording();
@@ -750,17 +818,23 @@ function setupMicTriggers(btn) {
     held = false;
     if (hotkeyMode === HOTKEY_MODES.PTT) requestStop();
   };
+  btn.addEventListener('keydown', (e) => {
+    if (!canDictate()) return;
+    if (hotkeyMode !== HOTKEY_MODES.PTT || ![' ', 'Enter'].includes(e.key)) return;
+    e.preventDefault();
+    if (e.repeat || isRecording || recordingStarting) return;
+    held = true;
+    startRecording();
+  });
+  btn.addEventListener('keyup', (e) => {
+    if ([' ', 'Enter'].includes(e.key)) stopPtt();
+  });
+  btn.addEventListener('blur', stopPtt);
   btn.addEventListener('mouseup', stopPtt);
   btn.addEventListener('mouseleave', stopPtt);
 }
 
 async function toggleRecording() {
-  if (!groqApiKey) {
-    switchToDashboardMode('system');
-    setFeedback('configureKey', 'warn');
-    if (inputGroqKey) inputGroqKey.focus();
-    return;
-  }
   if (isRecording || recordingStarting) await requestStop();
   else await startRecording();
 }
@@ -780,12 +854,15 @@ function requestCancel() {
 
 /// Fecha microfone, contexto de áudio e nós. Serve tanto para o fim normal
 /// quanto para uma gravação que falhou no meio do caminho.
-async function teardownAudio() {
+function teardownAudio() {
   try {
-    if (scriptProcessor) scriptProcessor.disconnect();
+    if (scriptProcessor) {
+      scriptProcessor.onaudioprocess = null;
+      scriptProcessor.disconnect();
+    }
     if (sourceNode) sourceNode.disconnect();
     if (audioStream) audioStream.getTracks().forEach((t) => t.stop());
-    if (audioContext && audioContext.state !== 'closed') await audioContext.close();
+    if (audioContext && audioContext.state !== 'closed') audioContext.close().catch(console.warn);
   } catch (err) {
     console.warn('Falha ao encerrar o pipeline de áudio:', err);
   }
@@ -798,40 +875,52 @@ async function teardownAudio() {
 
 async function startRecording() {
   if (isRecording || recordingStarting || recordingStopping) return;
+  if (!canDictate()) {
+    focusSetup();
+    setFeedback(provider === 'local' ? t('install') : t('chooseProvider'), 'warn');
+    return;
+  }
+  if (isTestingVu) stopVuTest();
+  if (captureFoot) captureFoot.hidden = true;
   recordingStarting = true;
+  updateProviderControls();
   stopAfterStart = false;
   let cancelHotkeyOn = false;
   try {
     isCancelled = false;
     pcmDataChunks = [];
+    clearTimeout(statusTimer);
+    recordingTarget = null;
 
     if (IS_TAURI_ENV) {
       // Guarda a janela alvo antes de qualquer coisa mudar o foco do Windows,
       // para que o texto volte a ser colado nela ao final da gravação.
-      await tauriInvoke('capture_target_window');
-      tauriInvoke('set_recording_cancel_hotkey', { active: true }).catch(() => {});
+      recordingTarget = await desktopInvoke('capture_target_window');
+      desktopInvoke('set_recording_cancel_hotkey', { active: true }).catch(() => {});
       cancelHotkeyOn = true;
     }
 
-    const deviceId = selectMicDevice ? selectMicDevice.value : 'default';
-    audioStream = await navigator.mediaDevices.getUserMedia({
-      audio: deviceId !== 'default' ? { deviceId: { exact: deviceId } } : true,
-      video: false,
-    });
+    audioStream = await openMicrophone();
 
     audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    if (audioContext.state !== 'running') audioContext.resume().catch(console.warn);
     sourceNode = audioContext.createMediaStreamSource(audioStream);
 
     analyser = audioContext.createAnalyser();
-    analyser.fftSize = 64;
+    // 32 ms em 16 kHz. O RMS controla o raio e a FFT separa as barras da voz.
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.35;
+    analyser.minDecibels = -85;
+    analyser.maxDecibels = -18;
     sourceNode.connect(analyser);
 
-    scriptProcessor = audioContext.createScriptProcessor(AUDIO_BUFFER_FRAMES, 1, 1);
+    scriptProcessor = audioContext.createScriptProcessor(1024, 1, 1);
     scriptProcessor.onaudioprocess = (e) => {
       if (!isRecording) return;
       pcmDataChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
     };
-    sourceNode.connect(scriptProcessor);
+    // Mantém o analisador no caminho ativo do áudio também no WebKit.
+    analyser.connect(scriptProcessor);
     // Mute gain node para evitar feedback acústico com as caixas de som
     const muteNode = audioContext.createGain();
     muteNode.gain.value = 0;
@@ -841,62 +930,63 @@ async function startRecording() {
     isRecording = true;
     updateRecordingUI(true);
     startVisualizers();
-    setFeedback('recordNow', 'rec');
+    if (!listMicsOnRequest) loadAudioInputDevices();
   } catch (err) {
     console.error('Erro ao acessar o microfone:', err);
-    setFeedback('micAccessError', 'error');
+    setFeedback(t('micAccessError'), 'error');
     if (badgeDiagMic) {
-      I18n.text(badgeDiagMic, 'micBlocked');
+      badgeDiagMic.textContent = t('micBlocked');
       badgeDiagMic.className = 'badge badge-warning';
     }
     isRecording = false;
     updateRecordingUI(false);
     // Sem isto o Esc ficava preso como atalho global (engolido em todos os
     // outros apps) e um microfone já aberto continuava com o indicador aceso.
-    await teardownAudio();
+    teardownAudio();
     if (cancelHotkeyOn) {
-      tauriInvoke('set_recording_cancel_hotkey', { active: false }).catch(() => {});
+      desktopInvoke('set_recording_cancel_hotkey', { active: false }).catch(() => {});
     }
   } finally {
     recordingStarting = false;
+    updateProviderControls();
   }
 
   if (isRecording && stopAfterStart) {
     stopAfterStart = false;
-    await stopRecording();
+    return stopRecording();
   }
   stopAfterStart = false;
 }
 
 async function stopRecording() {
   if (!isRecording || recordingStopping) return;
+  const stoppedAt = performance.now();
   recordingStopping = true;
-  // O WebKit pode entregar o fim da fala depois do clique, em um callback de áudio pendente.
-  if (!isCancelled) await new Promise((resolve) => setTimeout(resolve, RECORDING_TAIL_MS));
-
+  // O WebKit ainda pode entregar o último bloco do microfone após o clique.
+  if (!isCancelled) await new Promise(resolve => setTimeout(resolve, 180));
+  recordingStopping = false;
   const sampleRate = audioContext.sampleRate;
   isRecording = false;
   updateRecordingUI(false);
   stopVisualizers();
 
-  await teardownAudio();
-  const chunks = pcmDataChunks;
-  pcmDataChunks = [];
-  recordingStopping = false;
+  teardownAudio();
 
   if (IS_TAURI_ENV) {
-    tauriInvoke('set_recording_cancel_hotkey', { active: false }).catch(() => {});
+    desktopInvoke('set_recording_cancel_hotkey', { active: false }).catch(() => {});
   }
 
   if (isOrbMode) collapseOrb(300);
+  const chunks = pcmDataChunks;
+  pcmDataChunks = [];
 
   if (isCancelled) {
-    setFeedback('recordingCanceled', 'info');
+    setFeedback(t('recordingCanceled'), 'info');
     updateOrbStatus();
     return;
   }
   if (chunks.length === 0) {
-    setFeedback('noAudio', 'warn');
+    setFeedback(t('noAudio'), 'warn');
     updateOrbStatus();
     return;
   }
@@ -907,12 +997,13 @@ async function stopRecording() {
   const sampleCount = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const durationSec = sampleCount / sampleRate;
   if (durationSec < MIN_RECORDING_SEC || computeRms(chunks) < MIN_RMS_THRESHOLD) {
-    setFeedback('shortAudio', 'warn');
+    setFeedback(t('shortAudio'), 'warn');
     updateOrbStatus();
     return;
   }
 
-  await processAudio(encodePcmToWav(chunks, sampleRate), durationSec);
+  const wav = encodePcmToWav(chunks, sampleRate);
+  await processAudio(wav, durationSec, stoppedAt);
 }
 
 function computeRms(chunks) {
@@ -927,16 +1018,43 @@ function computeRms(chunks) {
   return count ? Math.sqrt(sumSquares / count) : 0;
 }
 
+let recordingStartedAt = 0;
+function updateMonitor() {
+  if (!$('recording-status')) return;
+  $('recording-status').textContent = isRecording ? t('recording') : pendingJobs ? t('transcribing') : t('idle');
+}
+
+function updateRecordButton() {
+  if (!mainMicBtn) return;
+  const hold = hotkeyMode === HOTKEY_MODES.PTT;
+  const setup = !canDictate() && !isRecording;
+  const action = setup ? (provider === 'local' ? t('install') : t('setup')) : isRecording ? t('stopRecording') : t('startRecording');
+  mainMicBtn.classList.toggle('recording', isRecording);
+  mainMicBtn.querySelector('use').setAttribute('href', setup ? '#i-key' : isRecording ? '#i-stop' : '#i-mic');
+  mainMicBtn.setAttribute('aria-label', action);
+  mainMicBtn.title = setup ? t('chooseEngine') : `${action} · ${hotkey} · Esc`;
+  hotkeyInline.hidden = setup;
+  if (setup) $('record-label').textContent = action;
+  else if (isRecording) $('record-label').textContent = hold ? t('release') : t('stop');
+  else $('record-label').textContent = hold ? t('hold') : t('record');
+}
+
 function updateRecordingUI(recording) {
-  if (mainMicBtn) {
-    mainMicBtn.classList.toggle('recording', recording);
-    I18n.attribute(mainMicBtn, 'aria-label', recording ? 'stopRecording' : 'startRecording');
-  }
+  updateProviderControls();
+  updateMonitor();
+  if ($('stop-from-titlebar')) $('stop-from-titlebar').hidden = !recording;
+  if (recording) recordingStartedAt = performance.now();
+  if (selectHotkeyMode) selectHotkeyMode.disabled = recording;
+  if (btnReloadMics) btnReloadMics.disabled = recording;
+  if (selectMicDevice) selectMicDevice.disabled = recording;
+  if (btnVuTest) btnVuTest.disabled = recording;
+  updateRecordButton();
+  if (!recording && recordingTime) recordingTime.textContent = '00:00';
   if (pillMicBtn) {
     pillMicBtn.classList.toggle('recording', recording);
-    I18n.attribute(pillMicBtn, 'aria-label', recording ? 'stopRecording' : 'record');
+    pillMicBtn.setAttribute('aria-label', recording ? t('stopRecording') : t('record'));
   }
-  setOrbAuraState(recording ? 'speaking' : 'idle');
+  setOrbAuraState(recording ? 'speaking' : pendingJobs ? 'thinking' : 'idle');
   updateOrbStatus();
 }
 
@@ -952,6 +1070,8 @@ function blobToBase64(blob) {
   });
 }
 
+// As chamadas de rede podem se sobrepor. Só histórico, colagem e retorno
+// visual precisam aguardar a entrega anterior, inclusive quando ela falha.
 function groqErrorMessage(error) {
   if (!error?.key || !Object.hasOwn(UI_MESSAGES['pt-BR'], error.key)) {
     console.warn('Falha inesperada ao usar a Groq:', error);
@@ -961,106 +1081,100 @@ function groqErrorMessage(error) {
   return error.status ? I18n.message('httpError', { reason, status: error.status }) : reason;
 }
 
-async function processAudio(audioWavBlob, durationSec) {
-  setFeedback('transcribingWithGroq', 'info');
-  updateOrbStatus('transcribing');
-  setOrbAuraState('thinking');
-
-  if (!IS_TAURI_ENV) {
-    setOrbAuraState('idle');
-    setFeedback('transcriptionInApp', 'error');
+function processAudio(audioWavBlob, durationSec = 0, stoppedAt = performance.now()) {
+  if (!hasDesktop) {
+    setFeedback(t('transcriptionInApp'), 'error');
     return;
   }
+  clearTimeout(statusTimer);
+  pendingJobs++;
+  updateMonitor();
+  updateOrbStatus(t('transcribing'));
+  setOrbAuraState('thinking');
+  const targetWindow = recordingTarget;
+  const request = {
+    dictation_language: selectDictationLanguage.value,
+    ...(provider === 'local' ? { action: 'transcribe', model: localModel } : {
+      api_key: groqApiKey, transcription_model: transcriptionModelForMode(currentMode), code_model: selectCodeModel.value,
+    }),
+    mode: currentMode, dictionary: [...customDictionary],
+    dictionary_examples: Object.fromEntries(dictionaryExamples),
+  };
+  const response = blobToBase64(audioWavBlob)
+    .then(audio_base64 => request.action === 'transcribe'
+      ? invokeLocal({ ...request, audio_base64 })
+      : desktopInvoke('process_audio_groq', { request: { ...request, audio_base64 } }))
+    .then(result => ({ result, readyAt: performance.now() }), error => ({ error }));
 
-  try {
-    const request = {
-      api_key: groqApiKey,
-      mode: currentMode,
-      dictionary: customDictionary,
-      transcription_model: transcriptionModelForMode(currentMode),
-      dictation_language: selectDictationLanguage.value,
-      code_model: selectCodeModel.value,
-    };
-    const base64Data = await blobToBase64(audioWavBlob);
-    const result = await tauriInvoke('process_audio_groq', {
-      request: { ...request, audio_base64: base64Data },
-    });
-
-    setOrbAuraState('idle');
-    if (!result || !result.final_output) {
-      setFeedback('noSpeech', 'warn');
-      updateOrbStatus();
-      if (isOrbMode) collapseOrb(100);
-      return;
+  deliveryQueue = deliveryQueue.then(async () => {
+    const reply = await response;
+    if ('error' in reply) throw reply.error;
+    const { result, readyAt } = reply;
+    if (!result?.final_output) {
+      return [t('noSpeech'), 'warn', t('noSpeech')];
     }
-
-    // A transcrição já foi paga e deu certo: guarda antes de tentar colar,
-    // para uma falha na colagem não jogar o texto fora junto.
-    lastTranscribedText = result.final_output;
-    addHistoryItem(result.raw, result.final_output, result.mode);
-    updateWordMetrics(result.final_output, Math.max(1, durationSec));
-
-    const codeWarning = result.refinement_error
-      ? I18n.message('codeFailed', { reason: groqErrorMessage(result.refinement_error) })
-      : null;
+    const dequeuedAt = performance.now();
+    const text = result.final_output;
+    lastTranscribedText = text;
     try {
-      await tauriInvoke('insert_text_flow', { text: result.final_output });
-    } catch (pasteErr) {
-      console.warn('Falha ao colar texto:', pasteErr);
-      if (codeWarning) {
-        setFeedback('codeAndPasteFailed', 'warn', { code: codeWarning, paste: I18n.message('pasteFailed') });
-      } else {
-        setFeedback('pasteFailed', 'warn');
+      const mode = result.mode || request.mode;
+      addHistoryItem(result.raw, text, mode);
+      const spokenText = result.raw ?? (mode === VOICE_MODES.CHAT ? text : '');
+      updateWordMetrics(text, durationSec, spokenText);
+    } catch (err) {
+      console.warn('Falha ao salvar histórico ou métricas', err);
+    }
+    const start = performance.now();
+    try {
+      const outcome = await desktopInvoke('insert_text_flow', { text, targetWindow });
+      if (outcome === 'copied') return [t('copied'), 'info', t('copiedShort')];
+      if (result.refinement_error || result.refine_failed) {
+        const reason = groqErrorMessage(result.refinement_error);
+        return [t('originalInserted', { reason }), 'warn', t('noTranslation')];
       }
-      updateOrbStatus('pasteFailedShort');
-      setTimeout(() => {
+      return [t('inserted'), 'ok', t('inserted')];
+    } catch (err) {
+      return [t('pasteFailed'), 'warn', t('pasteFailedShort')];
+    } finally {
+      const end = performance.now();
+      const diag = $('dictation-times');
+      if (diag) {
+        I18n.text($('dictation-times'), 'timing', {
+          whisper: result.whisper_ms, refine: result.refine_ms ?? 0,
+          queue: Math.round(dequeuedAt - readyAt), paste: Math.round(end - start), total: Math.round(end - stoppedAt),
+        });
+      }
+    }
+  }).catch(err => {
+    const reason = request.action === 'transcribe' ? t('modelError') : groqErrorMessage(err);
+    return [t('transcriptionFailed', { reason }), 'error', t('failed')];
+  })
+    .then(([message, status, label]) => {
+      pendingJobs--;
+      updateMonitor();
+      if (pendingJobs || isRecording || recordingStarting) return;
+      setOrbAuraState('idle');
+      setFeedback(message, status);
+      updateOrbStatus(label);
+      statusTimer = setTimeout(() => {
         updateOrbStatus();
         if (isOrbMode) collapseOrb(100);
-      }, 2000);
-      return;
-    }
-
-    if (codeWarning) {
-      setFeedback('originalInserted', 'warn', { reason: codeWarning });
-      updateOrbStatus('noTranslation');
-    } else {
-      const preview = result.final_output.length > 52 ? `${result.final_output.slice(0, 52)}…` : result.final_output;
-      setFeedback('insertedPreview', 'ok', { preview });
-      updateOrbStatus('inserted');
-    }
-    setTimeout(() => {
-      updateOrbStatus();
-      if (isOrbMode) collapseOrb(100);
-    }, 1500);
-  } catch (err) {
-    setOrbAuraState('idle');
-    setFeedback('transcriptionFailed', 'error', { reason: groqErrorMessage(err) });
-    updateOrbStatus('failed');
-    setTimeout(() => {
-      updateOrbStatus();
-      if (isOrbMode) collapseOrb(100);
-    }, 2000);
-  }
+      }, status === 'ok' ? 1500 : 2000);
+    });
+  return deliveryQueue;
 }
 
 function encodePcmToWav(chunks, sampleRate) {
   let length = 0;
   for (const c of chunks) length += c.length;
-  const merged = new Float32Array(length);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
-
-  const buffer = new ArrayBuffer(44 + merged.length * 2);
+  const buffer = new ArrayBuffer(44 + length * 2);
   const view = new DataView(buffer);
   const writeString = (pos, str) => {
     for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
   };
 
   writeString(0, 'RIFF');
-  view.setUint32(4, 36 + merged.length * 2, true);
+  view.setUint32(4, 36 + length * 2, true);
   writeString(8, 'WAVE');
   writeString(12, 'fmt ');
   view.setUint32(16, 16, true);
@@ -1071,12 +1185,14 @@ function encodePcmToWav(chunks, sampleRate) {
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   writeString(36, 'data');
-  view.setUint32(40, merged.length * 2, true);
+  view.setUint32(40, length * 2, true);
 
-  offset = 44;
-  for (let i = 0; i < merged.length; i++, offset += 2) {
-    const s = Math.max(-1, Math.min(1, merged[i]));
-    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++, offset += 2) {
+      const sample = Math.max(-1, Math.min(1, chunk[i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    }
   }
   return new Blob([view], { type: 'audio/wav' });
 }
@@ -1101,9 +1217,42 @@ function resizeCanvases() {
   });
 }
 
-// Em repouso o visualizador mostra uma linha viva de barras baixas em vez de um
-// retângulo preto vazio, que lê como painel quebrado.
+// A onda conserva as últimas amostras da gravação. Em repouso o canvas fica vazio.
+function appendWaveSample(level) {
+  if (!liveWave) return;
+  const { canvas } = liveWave;
+  const step = 7;
+  liveWave.globalCompositeOperation = 'copy';
+  liveWave.drawImage(canvas, -step, 0);
+  liveWave.globalCompositeOperation = 'source-over';
+  liveWave.clearRect(canvas.width - step, 0, step, canvas.height);
+  const height = Math.round(level * canvas.height);
+  liveWave.fillStyle = '#ff958f';
+  liveWave.fillRect(canvas.width - step, (canvas.height - height) / 2, 4, height);
+}
+
+// Escala digital de −60 a 0 dBFS. Sem captura, nenhum segmento acende.
+function drawMonitor(rms = null) {
+  const ctx = mainVisualizerCtx;
+  if (!ctx || !mainVisualizer.width) return;
+  const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
+  const label = rms === null ? '— dBFS' : db < -60 ? '< −60 dBFS' : Math.round(db) + ' dBFS';
+  if (inputLevel.textContent !== label) inputLevel.textContent = label;
+  const { width, height } = mainVisualizer;
+  const lit = Math.max(0, Math.min(60, Math.round(60 + db)));
+  const gap = Math.ceil(2 * (window.devicePixelRatio || 1));
+  ctx.clearRect(0, 0, width, height);
+  for (let i = 0; i < 60; i++) {
+    const x = Math.round(i * (width + gap) / 60);
+    const next = Math.round((i + 1) * (width + gap) / 60);
+    ctx.fillStyle = i >= lit ? '#393e42' : i >= 57 ? '#ff958f' : i >= 48 ? '#eac18b' : '#a2e6cb';
+    ctx.fillRect(x, 0, Math.max(1, next - x - gap), height);
+  }
+}
+
 function drawRestingWave() {
+  if (liveWave) liveWave.clearRect(0, 0, liveWave.canvas.width, liveWave.canvas.height);
+  drawMonitor();
   const paint = (canvas, ctx, barCount) => {
     if (!canvas || !ctx || canvas.width === 0) return;
     const { width, height } = canvas;
@@ -1120,8 +1269,16 @@ function drawRestingWave() {
       ctx.fill();
     }
   };
-  paint(mainVisualizer, mainVisualizerCtx, 26);
   paint(pillVisualizer, pillVisualizerCtx, 9);
+}
+
+// Resposta rápida às sílabas e retorno gradual nas pausas, independente
+// da frequência de atualização da tela. Não muda o ganho da gravação.
+function voiceLevel(rms, previous, dtMs) {
+  const signal = Math.max(0, rms - 0.004);
+  const target = Math.min(1, 1.2 * signal / (signal + 0.016));
+  const tau = target > previous ? 28 : 110;
+  return previous + (target - previous) * (1 - Math.exp(-dtMs / tau));
 }
 
 function startVisualizers() {
@@ -1129,28 +1286,37 @@ function startVisualizers() {
   const bufferLength = analyser.frequencyBinCount;
   const dataArray = new Uint8Array(bufferLength);
 
-  const draw = () => {
+  const samples = new Float32Array(analyser.fftSize);
+  let lastSampleAt = 0;
+  let lastFrame = performance.now();
+  let level = 0;
+  const draw = (now) => {
     if (!isRecording) return;
     animationId = requestAnimationFrame(draw);
-    analyser.getByteFrequencyData(dataArray);
-
-    let sum = 0;
-    for (let i = 0; i < bufferLength; i++) sum += dataArray[i];
-    const level = Math.min(1, sum / bufferLength / 80);
-
-    if (barVuMeter && !isTestingVu) barVuMeter.style.transform = `scaleX(${level})`;
-    // A aura usa o pico das faixas, não a média: com 32 faixas a média da voz
-    // fica em 0,1–0,2 e o anel não mexia. O pico da fala passa de 150.
-    if (orbAura) {
-      let peak = 0;
-      for (let i = 0; i < bufferLength; i++) if (dataArray[i] > peak) peak = dataArray[i];
-      orbAura.setVolume(Math.min(1, Math.max(0, (peak - 60) / 140)));
+    if (isOrbMode && isOrbExpanded) analyser.getByteFrequencyData(dataArray);
+    analyser.getFloatTimeDomainData(samples);
+    let sumSquares = 0;
+    for (let i = 0; i < samples.length; i++) sumSquares += samples[i] * samples[i];
+    const rms = Math.sqrt(sumSquares / samples.length);
+    if (barVuMeter && !isTestingVu && !isOrbMode) {
+      barVuMeter.style.transform = `scaleX(${Math.min(1, rms * 10)})`;
     }
+    level = voiceLevel(rms, level, Math.max(0, now - lastFrame));
+    lastFrame = now;
+    if (isOrbMode && orbAura) orbAura.setVolume(level);
 
-    renderWave(mainVisualizer, mainVisualizerCtx, dataArray, bufferLength, 26);
-    renderWave(pillVisualizer, pillVisualizerCtx, dataArray, bufferLength, 9);
+    if (isOrbMode && isOrbExpanded) renderWave(pillVisualizer, pillVisualizerCtx, dataArray, bufferLength, 9);
+    if (!isOrbMode && $('tab-dictation')?.classList.contains('active')) {
+      if (now - lastSampleAt < 32) return;
+      lastSampleAt = now;
+      drawMonitor(rms);
+      appendWaveSample(level);
+      const seconds = Math.floor((now - recordingStartedAt) / 1000);
+      const display = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+      if (recordingTime.textContent !== display) recordingTime.textContent = display;
+    }
   };
-  draw();
+  draw(performance.now());
 }
 
 function stopVisualizers() {
@@ -1161,28 +1327,34 @@ function stopVisualizers() {
 }
 
 // ---------------------------------------------------------------------------
-// O anel do orbe reage ao volume enquanto grava e pulsa durante a transcrição.
+// Aura original do LiveKit com escala, brilho e ondulação guiados pela voz.
 // ---------------------------------------------------------------------------
 let orbAura = null;
 
 function ensureOrbAura() {
   if (orbAura || !orbAuraCanvas || typeof window.createOrbAura !== 'function') return orbAura;
-  orbAura = window.createOrbAura(orbAuraCanvas);
+  orbAura = window.createOrbAura(orbAuraCanvas, {
+    color: '#00ff55',
+    colorShift: 2,
+    themeMode: 'dark',
+    scaleMul: 0.8,
+  });
   if (orbAura) orbAura.setState('idle');
   return orbAura;
 }
 
+// 'idle' | 'thinking' | 'speaking'
 function setOrbAuraState(state) {
   const aura = ensureOrbAura();
   if (aura && aura.state !== state) aura.setState(state);
 }
 
-function startOrbParticles() {
+function startOrbAura() {
   const aura = ensureOrbAura();
   if (aura) aura.start();
 }
 
-function stopOrbParticles() {
+function stopOrbAura() {
   if (orbAura) orbAura.stop();
 }
 
@@ -1207,7 +1379,10 @@ function renderWave(canvas, ctx, dataArray, bufferLength, barCount) {
 
   const radius = Math.min(barWidth / 2, 2 * dpr);
   for (let i = 0; i < barCount; i++) {
-    const value = dataArray[Math.floor((i / barCount) * (bufferLength / 2))] || 0;
+    const start = Math.floor(i * bufferLength / (2 * barCount));
+    const end = Math.floor((i + 1) * bufferLength / (2 * barCount));
+    let value = 0;
+    for (let j = start; j < end; j++) value = Math.max(value, dataArray[j]);
     const barHeight = Math.max(2 * dpr, Math.min(1, value / 180) * (height - 4 * dpr));
     const x = i * (barWidth + gap);
     const y = (height - barHeight) / 2;
@@ -1221,17 +1396,17 @@ function renderWave(canvas, ctx, dataArray, bufferLength, barCount) {
 // Histórico e métricas
 // ---------------------------------------------------------------------------
 function addHistoryItem(rawText, finalOutput, mode) {
-  const now = new Date();
   historyLog.unshift({
-    id: now.getTime(),
-    time: now.toLocaleTimeString(uiLanguage, { hour: '2-digit', minute: '2-digit' }),
+    id: Date.now(),
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     rawText,
     finalOutput,
     mode,
   });
   if (historyLog.length > 50) historyLog.pop();
   localStorage.setItem('voice_history', JSON.stringify(historyLog));
-  renderHistoryList();
+  if (!isOrbMode && $('tab-history')?.classList.contains('active')) renderHistoryList();
+  if (!isOrbMode && $('tab-dictation')?.classList.contains('active')) renderRecents();
 }
 
 function makeIcon(id, extraClass = 'icon icon-sm') {
@@ -1244,24 +1419,42 @@ function makeIcon(id, extraClass = 'icon icon-sm') {
   return svg;
 }
 
-function renderEmpty(container, title, hint, iconId) {
-  const wrap = document.createElement('div');
-  wrap.className = 'empty';
-  const t = document.createElement('div');
-  t.className = 'empty-title';
-  t.textContent = title;
-  const h = document.createElement('div');
-  h.className = 'empty-hint';
-  h.textContent = hint;
-  wrap.append(makeIcon(iconId, 'icon'), t, h);
-  container.replaceChildren(wrap);
+function renderNotice(container, message, action, onClick) {
+  const row = document.createElement(container.tagName === 'UL' ? 'li' : 'div');
+  row.className = 'notice';
+  const label = document.createElement('span');
+  label.textContent = message;
+  const button = document.createElement('button');
+  button.className = 'link';
+  button.textContent = action;
+  button.addEventListener('click', onClick);
+  row.append(label, button);
+  container.replaceChildren(row);
+}
+
+function renderRecents() {
+  if (!recentList) return;
+  $('shortcut-guide').hidden = historyLog.length > 0;
+  $('recent-dictations').hidden = !historyLog.length;
+  recentList.replaceChildren(...historyLog.slice(0, 3).map((item) => historyRow(item, true)));
+}
+
+function resetHistoryFilters() {
+  historySearchQuery = '';
+  inputHistorySearch.value = '';
+  historyFilterMode = 'all';
+  for (const button of [btnFilterAll, btnFilterCode, btnFilterChat]) {
+    button.setAttribute('aria-pressed', String(button === btnFilterAll));
+  }
 }
 
 function renderHistoryList() {
   if (!listHistoryCards) return;
-
-  if (historyLog.length === 0) {
-    renderEmpty(listHistoryCards, I18n.translate('noHistory'), I18n.translate('noHistoryHint', { hotkey }), 'i-inbox');
+  btnWipeHistory.hidden = !historyLog.length;
+  $('history-toolbar').hidden = !historyLog.length;
+  if (!historyLog.length) {
+    renderNotice(listHistoryCards, stats.sessions ? t('historyCleared') : t('noHistory'),
+      t('goDictate'), () => switchTab('dictation'));
     return;
   }
 
@@ -1275,60 +1468,62 @@ function renderHistoryList() {
   });
 
   if (filtered.length === 0) {
-    renderEmpty(listHistoryCards, I18n.translate('noResults'), I18n.translate('noResultsHint'), 'i-search');
+    renderNotice(listHistoryCards, t('noResults'), t('resetFilter'), () => {
+      resetHistoryFilters();
+      renderHistoryList();
+      inputHistorySearch.focus();
+    });
     return;
   }
 
-  const rows = filtered.map((item) => {
-    const row = document.createElement('div');
-    row.className = 'history-item';
+  listHistoryCards.replaceChildren(...filtered.map((item) => historyRow(item)));
+}
 
-    const meta = document.createElement('div');
-    meta.className = 'history-meta';
-    const time = document.createElement('span');
-    time.textContent = Number.isFinite(item.id)
-      ? new Date(item.id).toLocaleTimeString(uiLanguage, { hour: '2-digit', minute: '2-digit' })
-      : item.time;
-    const badge = document.createElement('span');
-    badge.className = `badge ${item.mode === 'code' ? 'badge-code' : 'badge-chat'}`;
-    badge.textContent = item.mode === 'code' ? 'Code' : 'Chat';
-    meta.append(time, badge);
-
-    const body = document.createElement('div');
-    body.className = 'history-body';
-    body.textContent = item.finalOutput;
-
-    const actions = document.createElement('div');
-    actions.className = 'history-actions';
-    const reinsert = document.createElement('button');
-    reinsert.className = 'btn btn-secondary btn-sm';
-    reinsert.append(makeIcon('i-clipboard'), I18n.translate('reinsert'));
-    reinsert.addEventListener('click', () => reinsertText(item.finalOutput));
-
-    const copyBtn = document.createElement('button');
-    copyBtn.className = 'btn btn-secondary btn-sm';
-    const copyLabel = document.createElement('span');
-    I18n.text(copyLabel, 'copy');
-    copyBtn.append(makeIcon('i-copy'), copyLabel);
-    copyBtn.addEventListener('click', () => copyToClipboard(item.finalOutput, 'copiedHistory', copyBtn));
-
-    actions.append(reinsert, copyBtn);
-
-    row.append(meta, body, actions);
-    return row;
-  });
-
-  listHistoryCards.replaceChildren(...rows);
+function historyRow(item, compact = false) {
+  const row = document.createElement('article');
+  row.className = 'history-item';
+  const meta = document.createElement('div');
+  meta.className = 'history-meta';
+  const time = document.createElement('time');
+  const date = new Date(item.id);
+  const validDate = Number.isFinite(date.getTime());
+  const today = validDate && date.toDateString() === new Date().toDateString();
+  const shortDate = validDate && date.toLocaleDateString(uiLanguage, { day: '2-digit', month: '2-digit' });
+  time.textContent = today || !validDate ? item.time : compact ? shortDate : `${shortDate} · ${item.time}`;
+  if (validDate) time.title = date.toLocaleString(uiLanguage);
+  const badge = document.createElement('span');
+  const mode = item.mode === 'code' ? 'code' : 'chat';
+  badge.className = `badge badge-${mode}`;
+  badge.title = mode === 'code' ? 'Code' : 'Chat';
+  badge.append(makeIcon(`i-${mode}`), badge.title);
+  meta.append(badge, time);
+  const body = document.createElement('div');
+  body.className = 'history-body';
+  body.textContent = item.finalOutput;
+  const actions = document.createElement('div');
+  actions.className = 'history-actions';
+  function addAction(label, icon, action) {
+    const button = document.createElement('button');
+    button.className = 'btn';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.append(makeIcon(icon));
+    button.addEventListener('click', () => action(button));
+    actions.append(button);
+  }
+  if (!compact) addAction(t('reinsert'), 'i-clipboard', () => reinsertText(item.finalOutput));
+  addAction(t('copy'), 'i-copy', (button) => copyToClipboard(item.finalOutput, t('copiedHistory'), button));
+  row.append(meta, body, actions);
+  return row;
 }
 
 async function reinsertText(text) {
   try {
-    if (IS_TAURI_ENV) await tauriInvoke('insert_text_flow', { text });
-    else await navigator.clipboard.writeText(text);
-    setFeedback('reinserted', 'ok');
+    const outcome = hasDesktop ? await desktopInvoke('insert_text_flow', { text }) : 'copied';
+    if (!hasDesktop) await navigator.clipboard.writeText(text);
+    setFeedback(outcome === 'copied' ? t('copied') : t('reinserted'), 'ok');
   } catch (err) {
-    console.warn('Falha ao inserir texto do histórico:', err);
-    setFeedback('reinsertError', 'error');
+    setFeedback(t('reinsertError'), 'error');
   }
 }
 
@@ -1346,21 +1541,26 @@ function flashCopied(btn) {
     clearTimeout(st.timer);
   } else {
     const use = btn.querySelector('use');
+    // Só um texto visível conta como rótulo: o espaço em branco do HTML antes
+    // do <svg> não é rótulo, e escrever "Copiado" nele estourava o botão
+    // redondo do orbe.
+    const label = [...btn.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
     st = {
       use,
       href: use ? use.getAttribute('href') : null,
-      label: btn.querySelector('span[data-i18n="copy"]'),
+      label: label || null,
+      text: label ? label.textContent : null,
     };
     copiedFlashState.set(btn, st);
   }
 
   if (st.use) st.use.setAttribute('href', '#i-check');
-  I18n.text(st.label, 'copiedShort');
+  if (st.label) st.label.textContent = st.text.replace(st.text.trim(), t('copiedShort'));
   btn.classList.add('copied-flash');
 
   st.timer = setTimeout(() => {
     if (st.use && st.href) st.use.setAttribute('href', st.href);
-    I18n.text(st.label, 'copy');
+    if (st.label) st.label.textContent = st.text;
     btn.classList.remove('copied-flash');
     copiedFlashState.delete(btn);
   }, 1400);
@@ -1368,40 +1568,42 @@ function flashCopied(btn) {
 
 /// Copia texto só para a área de transferência, sem tentar colar sozinho —
 /// funciona mesmo quando o auto-colar falhou por a janela errada estar em foco.
-async function copyToClipboard(text, okMessage = 'copied', btn = null) {
+async function copyToClipboard(text, okMessage = t('copied'), btn = null) {
   if (!text) {
-    setFeedback('nothingToCopy', 'warn');
+    setFeedback(t('nothingToCopy'), 'warn');
     return;
   }
   try {
-    await navigator.clipboard.writeText(text);
+    if (hasDesktop) await desktopInvoke('copy_text', { text });
+    else await navigator.clipboard.writeText(text);
     setFeedback(okMessage, 'ok');
     flashCopied(btn);
   } catch (err) {
-    console.warn('Falha ao copiar texto:', err);
-    setFeedback('copyFailed', 'error');
+    setFeedback(t('copyFailed'), 'error');
   }
 }
 
-function updateWordMetrics(text, recordingDurationSec = 3) {
-  const count = /\p{Script=Han}/u.test(text) && typeof Intl.Segmenter === 'function'
-    ? Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(text))
-      .filter((word) => word.isWordLike).length
-    : text.split(/\s+/).filter(Boolean).length;
-  stats.words = (stats.words || 0) + count;
-  stats.sessions = (stats.sessions || 0) + 1;
-  const rawWpm = recordingDurationSec > 0 ? Math.round(count / (recordingDurationSec / 60)) : 140;
-  stats.lastWpm = Math.min(260, Math.max(75, rawWpm));
-  localStorage.setItem('voice_stats', JSON.stringify(stats));
+function wordCount(text) {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function updateWordMetrics(output, durationSec, spokenText = output) {
+  const spokenWords = wordCount(spokenText);
+  stats.words += wordCount(output);
+  stats.sessions++;
+  stats.lastWpm = spokenWords && Number.isFinite(durationSec) && durationSec > 0
+    ? Math.round(spokenWords * 60 / durationSec)
+    : null;
+  localStorage.setItem('voice_stats', JSON.stringify({ version: 2, ...stats }));
   updateStatsDisplay();
 }
 
 function updateStatsDisplay() {
-  const formatter = new Intl.NumberFormat(uiLanguage);
-  const set = (el, v) => { if (el) el.textContent = formatter.format(v); };
+  const set = (el, v) => { if (el) el.textContent = v; };
   set($('cnt-words'), stats.words || 0);
   set($('cnt-sessions'), stats.sessions || 0);
-  set($('cnt-wpm'), stats.lastWpm || 0);
+  set($('cnt-wpm'), stats.lastWpm ?? '—');
+  if ($('history-metrics')) $('history-metrics').hidden = !stats.sessions;
 }
 
 // ---------------------------------------------------------------------------
@@ -1410,58 +1612,168 @@ function updateStatsDisplay() {
 function renderDictionaryTags() {
   if (!listDictionaryTags) return;
 
-  if (badgeDictCount) {
-    const count = customDictionary.length;
-    I18n.text(badgeDictCount, count === 1 ? 'termCountOne' : 'termCount', { count });
+  const query = termSearch.value.trim().toLowerCase();
+  // A prioridade para a Groq segue a ordem de cadastro. Só a visualização é alfabética.
+  const words = customDictionary.filter(word => word.toLowerCase().includes(query)
+    || dictionaryExamples.get(word)?.toLowerCase().includes(query));
+  words.sort(new Intl.Collator(uiLanguage, { sensitivity: 'base', numeric: true }).compare);
+  const total = customDictionary.length;
+  $('dictionary-tools').hidden = !total;
+  const count = total === 1 ? '1 termo' : `${total} termos`;
+  badgeDictCount.textContent = query ? `${words.length} / ${count}` : count;
+
+  if (!total) {
+    termSearch.value = '';
+    listDictionaryTags.replaceChildren();
+    return;
+  }
+  if (!words.length) {
+    renderNotice(listDictionaryTags, t('noResults'), t('resetFilter'), () => {
+      termSearch.value = '';
+      renderDictionaryTags();
+      termSearch.focus();
+    });
+    return;
   }
 
-  const tags = customDictionary.map((word, idx) => {
-    const tag = document.createElement('span');
-    tag.className = 'word-tag';
-    const label = document.createElement('span');
+  const rows = words.map(word => {
+    const row = document.createElement('li');
+    row.className = 'term';
+    const label = document.createElement('button');
+    label.className = 'tag-edit';
     label.textContent = word;
+    label.title = dictionaryExamples.get(word) || t('edit');
+    label.setAttribute('aria-label', t('editTerm', { word }));
+    if (dictionaryExamples.has(word)) {
+      const example = document.createElement('span');
+      example.textContent = dictionaryExamples.get(word);
+      label.append(example);
+    }
+    label.addEventListener('click', () => {
+      resetDictionaryForm();
+      editingTerm = word;
+      inputNewTag.value = word;
+      inputTagExample.value = dictionaryExamples.get(word) || '';
+      tagAction.textContent = t('save');
+      btnCancelTag.hidden = false;
+      inputTagExample.focus();
+    });
 
     const remove = document.createElement('button');
     remove.className = 'tag-remove';
-    I18n.attribute(remove, 'aria-label', 'removeTerm', { word });
+    remove.title = t('removeTerm', { word });
+    remove.setAttribute('aria-label', remove.title);
     remove.append(makeIcon('i-x', 'icon'));
     remove.addEventListener('click', () => {
-      customDictionary.splice(idx, 1);
+      customDictionary.splice(customDictionary.indexOf(word), 1);
+      dictionaryExamples.delete(word);
+      if (editingTerm === word) resetDictionaryForm();
       persistSettings();
       renderDictionaryTags();
+      if (!customDictionary.length) inputNewTag.focus();
     });
 
-    tag.append(label, remove);
-    return tag;
+    row.append(label, remove);
+    return row;
   });
-
-  listDictionaryTags.replaceChildren(...tags);
+  listDictionaryTags.replaceChildren(...rows);
 }
 
-function handleAddTag() {
-  if (!inputNewTag) return;
+function resetDictionaryForm() {
+  dictionaryForm.reset();
+  editingTerm = null;
+  tagAction.textContent = t('add');
+  btnCancelTag.hidden = true;
+  inputNewTag.setCustomValidity('');
+  inputTagExample.setCustomValidity('');
+}
+
+function saveDictionaryTerm(event) {
+  event.preventDefault();
   const val = inputNewTag.value.trim();
-  if (!val) return;
-  if (customDictionary.some((w) => w.toLowerCase() === val.toLowerCase())) {
-    setFeedback('existingTerm', 'warn', { word: val });
-    inputNewTag.value = '';
-    return;
+  const example = inputTagExample.value.trim();
+  if (!val) inputNewTag.setCustomValidity(t('newTerm'));
+  if (customDictionary.some(w => w !== editingTerm && w.toLowerCase() === val.toLowerCase())) {
+    inputNewTag.setCustomValidity(t('existingTerm', { word: val }));
   }
+  if (example && !example.includes(val)) {
+    inputTagExample.setCustomValidity(t('includeTerm', { word: val }));
+  }
+  if (!dictionaryForm.reportValidity()) return;
+  if (editingTerm !== null) {
+    customDictionary = customDictionary.filter(word => word !== editingTerm);
+    dictionaryExamples.delete(editingTerm);
+  }
+  termSearch.value = '';
   customDictionary.push(val);
+  if (example) dictionaryExamples.set(val, example);
   persistSettings();
   renderDictionaryTags();
-  inputNewTag.value = '';
+  resetDictionaryForm();
+  inputNewTag.focus();
 }
 
 // ---------------------------------------------------------------------------
 // Microfones
 // ---------------------------------------------------------------------------
-async function loadAudioInputDevices() {
+async function openMicrophone() {
+  const id = selectMicDevice.value;
+  if (id === 'default') return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: id } }, video: false });
+  } catch (error) {
+    if (!['NotFoundError', 'OverconstrainedError'].includes(error.name)) throw error;
+    selectMicDevice.value = 'default';
+    rememberMicrophone();
+    setFeedback(t('defaultMic'), 'warn');
+    return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+  }
+}
+
+function rememberMicrophone() {
+  const label = selectMicDevice.selectedOptions[0].textContent;
+  $('selected-mic').textContent = label;
+  localStorage.setItem('mic_device', selectMicDevice.value);
+  localStorage.setItem('mic_label', label);
+}
+
+function initMicrophones() {
+  const saved = localStorage.getItem('mic_device');
+  if (listMicsOnRequest) {
+    if (saved && saved !== 'default') {
+      const label = localStorage.getItem('mic_label') || t('micDevice');
+      selectMicDevice.add(new Option(label, saved, true, true));
+      $('selected-mic').textContent = label;
+    }
+    const list = new Option('', 'refresh');
+    I18n.text(list, 'listMics');
+    selectMicDevice.add(list);
+    badgeDiagMic.textContent = $('selected-mic').textContent;
+  } else if (!isOrbMode || saved) {
+    loadAudioInputDevices(true);
+  }
+  selectMicDevice.addEventListener('change', async () => {
+    if (selectMicDevice.value !== 'refresh') {
+      rememberMicrophone();
+      if (listMicsOnRequest) badgeDiagMic.textContent = $('selected-mic').textContent;
+      return;
+    }
+    selectMicDevice.value = localStorage.getItem('mic_device') || 'default';
+    if (await loadAudioInputDevices()) setFeedback(t('micListRefreshed'), 'ok');
+  });
+  btnVuTest.addEventListener('click', toggleVuTest);
+  btnReloadMics.addEventListener('click', async () => {
+    if (isTestingVu) stopVuTest();
+    if (await loadAudioInputDevices()) setFeedback(t('micListRefreshed'), 'ok');
+  });
+}
+
+async function loadAudioInputDevices(initial = false) {
   if (!selectMicDevice) return;
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const inputs = devices.filter((d) => d.kind === 'audioinput');
-    const previous = selectMicDevice.value || localStorage.getItem('mic_device') || 'default';
+    const previous = (initial && localStorage.getItem('mic_device')) || selectMicDevice.value || 'default';
 
     const options = [];
     const def = document.createElement('option');
@@ -1473,45 +1785,49 @@ async function loadAudioInputDevices() {
       if (!dev.deviceId || dev.deviceId === 'default') return;
       const opt = document.createElement('option');
       opt.value = dev.deviceId;
-      if (dev.label) opt.textContent = dev.label;
-      else I18n.text(opt, 'numberedMic', { number: idx + 1 });
+      opt.textContent = dev.label || t('numberedMic', { number: idx + 1 });
       options.push(opt);
     });
 
+    if (listMicsOnRequest) options.push(new Option('Atualizar microfones…', 'refresh'));
     selectMicDevice.replaceChildren(...options);
     if (options.some((o) => o.value === previous)) selectMicDevice.value = previous;
+    rememberMicrophone();
 
     if (badgeDiagMic) {
       const named = inputs.some((d) => d.label);
-      const count = inputs.length;
-      const available = count === 1 ? 'micsAvailableOne' : 'micsAvailable';
-      I18n.text(badgeDiagMic, count === 0 ? 'noMics' : named ? available : 'micPermissionPending', { count });
+      badgeDiagMic.textContent = inputs.length === 0 ? t('noMics') : named ? t(inputs.length === 1 ? 'micsAvailableOne' : 'micsAvailable', { count: inputs.length }) : t('micPermissionPending');
       badgeDiagMic.className = `badge ${inputs.length && named ? 'badge-success' : 'badge-warning'}`;
     }
+    return true;
   } catch (err) {
-    console.error('Erro ao listar microfones:', err);
+    if (badgeDiagMic) badgeDiagMic.textContent = t('connectionError');
+    setFeedback(t('micAccessError'), 'error');
+    console.warn('Erro ao listar microfones:', err);
   }
 }
 
+let vuSession = 0;
+function stopVuTest() {
+  vuSession++;
+  isTestingVu = false;
+  btnVuTest.textContent = t('test');
+  barVuMeter.style.transform = 'scaleX(0)';
+  vuStream?.getTracks().forEach((track) => track.stop());
+  if (vuAudioCtx && vuAudioCtx.state !== 'closed') vuAudioCtx.close().catch(console.warn);
+  vuStream = null;
+  vuAudioCtx = null;
+}
+
 async function toggleVuTest() {
-  isTestingVu = !isTestingVu;
-
-  if (!isTestingVu) {
-    I18n.text(btnVuTest, 'test');
-    if (barVuMeter) barVuMeter.style.transform = 'scaleX(0)';
-    if (vuStream) vuStream.getTracks().forEach((t) => t.stop());
-    if (vuAudioCtx && vuAudioCtx.state !== 'closed') await vuAudioCtx.close();
-    vuStream = null;
-    vuAudioCtx = null;
-    return;
-  }
-
-  I18n.text(btnVuTest, 'stop');
+  if (isTestingVu) return stopVuTest();
+  const session = ++vuSession;
+  isTestingVu = true;
+  btnVuTest.textContent = t('stop');
   try {
-    const deviceId = selectMicDevice ? selectMicDevice.value : 'default';
-    vuStream = await navigator.mediaDevices.getUserMedia({
-      audio: deviceId !== 'default' ? { deviceId: { exact: deviceId } } : true,
-    });
+    const stream = await openMicrophone();
+    if (session !== vuSession) return stream.getTracks().forEach(track => track.stop());
+    vuStream = stream;
     vuAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const src = vuAudioCtx.createMediaStreamSource(vuStream);
     const node = vuAudioCtx.createAnalyser();
@@ -1520,10 +1836,10 @@ async function toggleVuTest() {
     const data = new Uint8Array(node.frequencyBinCount);
 
     // Os rótulos dos dispositivos só ganham nome depois da permissão.
-    loadAudioInputDevices();
+    if (!listMicsOnRequest) loadAudioInputDevices();
 
     const tick = () => {
-      if (!isTestingVu) return;
+      if (session !== vuSession) return;
       node.getByteFrequencyData(data);
       let sum = 0;
       for (const v of data) sum += v;
@@ -1533,9 +1849,9 @@ async function toggleVuTest() {
     tick();
   } catch (err) {
     console.warn('Falha no teste de VU:', err);
-    isTestingVu = false;
-    I18n.text(btnVuTest, 'test');
-    setFeedback('micTestFailed', 'error');
+    if (session !== vuSession) return;
+    stopVuTest();
+    setFeedback(t('micTestFailed'), 'error');
   }
 }
 
@@ -1545,13 +1861,14 @@ async function toggleVuTest() {
 function startShortcutCapture() {
   if (!inputHotkey) return;
   isCapturingShortcut = true;
-  inputHotkey.value = I18n.translate('pressKeys');
+  inputHotkey.value = t('pressKeys');
   inputHotkey.classList.add('listening');
-  I18n.text(hotkeyInstructionLbl, 'listeningForShortcut');
+  if (hotkeyInstructionLbl) hotkeyInstructionLbl.textContent = t('listeningForShortcut');
 }
 
 function endShortcutCapture() {
   isCapturingShortcut = false;
+  if (hotkeyInstructionLbl) hotkeyInstructionLbl.textContent = t('shortcutHint');
   if (!inputHotkey) return;
   inputHotkey.classList.remove('listening');
   inputHotkey.value = hotkey;
@@ -1562,7 +1879,7 @@ function handleGlobalKeyDown(e) {
     e.preventDefault();
     if (e.key === 'Escape') {
       endShortcutCapture();
-      I18n.text(hotkeyInstructionLbl, 'shortcutCaptureCanceled');
+      if (hotkeyInstructionLbl) hotkeyInstructionLbl.textContent = t('shortcutCaptureCanceled');
       return;
     }
     const keys = [];
@@ -1580,49 +1897,204 @@ function handleGlobalKeyDown(e) {
     return;
   }
 
-  if (e.key === 'Escape') requestCancel();
+  if (e.key === 'Escape' && !$('language-dialog')?.open && !$('wipe-dialog')?.open && !$('remove-model-dialog')?.open) {
+    if (captureFoot) captureFoot.hidden = true;
+    requestCancel();
+  }
 }
 
 function applyNewHotkey(newKey) {
   hotkey = newKey;
   if (inputHotkey) inputHotkey.value = hotkey;
-  if (lblSidebarHotkey) lblSidebarHotkey.textContent = hotkey;
   if (badgeDiagHotkey) badgeDiagHotkey.textContent = hotkey;
   document.querySelectorAll('.btn-preset-hotkey').forEach((b) => b.classList.toggle('active', b.dataset.key === hotkey));
   persistSettings();
 
-  if (IS_TAURI_ENV) {
-    tauriInvoke('register_global_hotkey', { hotkey: newKey, description: I18n.translate('recordingShortcut') })
-      .then((ok) => {
-        if (hotkey !== newKey || isCapturingShortcut) return;
-        I18n.text(hotkeyInstructionLbl, ok ? 'shortcutRegistered' : 'shortcutRegistrationFailed', { hotkey });
+  if (hasDesktop) {
+    desktopInvoke('register_global_hotkey', { hotkey: newKey, description: t('recordingShortcut') })
+      .then((backend) => {
+        if (newKey !== hotkey) return;
+        gnomeToggle = backend === 'gnome-toggle';
+        updateShortcutHint();
+        const ok = backend && backend !== 'failed';
+        if (!hotkeyInstructionLbl) return;
+        hotkeyInstructionLbl.textContent = ok
+          ? t('shortcutRegistered', { hotkey })
+          : t('shortcutRegistrationFailed', { hotkey });
       })
       .catch(() => {});
   }
 
-  setHotkeyHint();
+  updateShortcutHint();
   updateOrbStatus();
+}
+
+// ---------------------------------------------------------------------------
+// Conexão e instalação dos modelos locais
+// ---------------------------------------------------------------------------
+function selectedModel() {
+  return localModels.find(model => model.id === localModel);
+}
+
+function canDictate() {
+  return provider === 'local' ? Boolean(selectedModel()?.installed) && !modelAction : Boolean(groqApiKey);
+}
+
+function focusSetup() {
+  if (isOrbMode) switchToDashboardMode('system');
+  else switchTab('system');
+  (provider === 'local' ? localSelect : inputGroqKey)?.focus();
+}
+
+// Evita manter dois modelos simultaneamente na memória em ditados sucessivos.
+let localQueue = Promise.resolve();
+function invokeLocal(request) {
+  const job = localQueue.then(() => desktopInvoke('local_whisper', { request }));
+  localQueue = job.catch(() => {});
+  return job;
+}
+
+function updateProviderControls() {
+  const busy = isRecording || recordingStarting || Boolean(modelAction);
+  providerButtons.forEach(button => { button.disabled = busy; });
+  if (!localSelect) return;
+  localSelect.disabled = busy || !localModels.length;
+  for (const id of ['remove-model', 'import-model', 'download-model', 'use-model']) {
+    $(id).disabled = localSelect.disabled;
+  }
+}
+
+function renderProvider() {
+  const local = provider === 'local';
+  providerButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.provider === provider)));
+  $('local-settings').hidden = !local;
+  $('groq-settings').hidden = local;
+  const model = selectedModel();
+  const installed = Boolean(model?.installed);
+  const names = { tiny: 'Tiny', base: 'Base', small: 'Small' };
+  const hints = { tiny: t('lighter'), base: t('balanced'), small: t('precise') };
+  localSelect.replaceChildren(...localModels.map(m => {
+    const label = names[m.id] + ' · ' + Math.round(m.size / 1e6) + ' MB · ' + hints[m.id];
+    return new Option(label + (m.installed ? ' ✓' : ''), m.id);
+  }));
+  localSelect.value = localModel;
+  $('download-model').hidden = $('import-model').hidden = installed;
+  $('remove-model').hidden = $('use-model').hidden = !installed;
+  $('model-file').textContent = model ? (installed ? model.file : 'Hugging Face · ' + model.file) : '';
+  $('local-badge').className = installed ? 'badge badge-success' : 'badge';
+  $('local-badge').textContent = modelAction ? t('checking') : installed ? t('active') : t('notInstalled');
+  $('diag-models').textContent = local
+    ? installed ? 'Whisper ' + names[localModel] + ' · Local' : t('noModel')
+    : 'Whisper · GPT-OSS';
+  updateProviderControls();
+  updateModeBadges();
+  validateGroqConnection();
+  updateOrbStatus();
+}
+
+function showModelStatus(text, status = 'info') {
+  $('local-result').textContent = text;
+  $('local-result').dataset.status = status;
+}
+
+function modelProgress(percent) {
+  if (modelAction !== 'download' && modelAction !== 'import') return;
+  $('model-progress').value = percent;
+  showModelStatus((modelAction === 'import' ? t('import') : t('download')) + ' · ' + percent + '%');
+}
+
+async function manageModel(action) {
+  if (modelAction || isRecording || recordingStarting) return;
+  modelAction = action;
+  const progress = $('model-progress');
+  progress.hidden = !['download', 'import'].includes(action);
+  progress.value = 0;
+  showModelStatus({ list: t('checking'), download: t('download'),
+    import: t('pickFile'), remove: t('removing') }[action]);
+  renderProvider();
+  try {
+    if (!hasDesktop) throw new Error(t('transcriptionInApp'));
+    const models = await invokeLocal({ action, model: localModel });
+    if (models) {
+      localModels = models;
+      if (!selectedModel()) localModel = 'base';
+    }
+    if (!models || action === 'list') showModelStatus('');
+    else if (action === 'remove') showModelStatus(t('removed'));
+    else showModelStatus(t('modelReady'), 'ok');
+  } catch (err) {
+    if (action === 'list') localModels = [];
+    const message = uiLanguage === 'pt-BR' ? String(err) : t(action === 'download' ? 'downloadError' : 'modelError');
+    showModelStatus(message, 'error');
+  } finally {
+    modelAction = '';
+    progress.hidden = true;
+    renderProvider();
+  }
+}
+
+function initProvider() {
+  electron?.onModelProgress(modelProgress);
+  window.__TAURI__?.event?.listen('model-progress', event => modelProgress(event.payload));
+  providerButtons.forEach(button => button.addEventListener('click', () => {
+    provider = button.dataset.provider;
+    persistSettings();
+    if (provider === 'local') manageModel('list');
+    else renderProvider();
+  }));
+  localSelect.addEventListener('change', () => {
+    localModel = localSelect.value;
+    persistSettings();
+    showModelStatus('');
+    renderProvider();
+  });
+  $('download-model').addEventListener('click', () => manageModel('download'));
+  $('use-model').addEventListener('click', () => switchTab('dictation'));
+  $('import-model').addEventListener('click', () => manageModel('import'));
+  const confirm = $('remove-model-dialog');
+  $('remove-model').addEventListener('click', () => {
+    confirm.returnValue = '';
+    confirm.showModal();
+  });
+  confirm.addEventListener('close', () => {
+    if (confirm.returnValue === 'remove') manageModel('remove');
+  });
+  if (provider === 'local') manageModel('list');
+  else renderProvider();
 }
 
 // ---------------------------------------------------------------------------
 // Diagnóstico
 // ---------------------------------------------------------------------------
+function updateConnectionLabel(state) {
+  const link = $('connection-shortcut');
+  if (!link) return;
+  if (provider === 'local') state = canDictate() ? 'local' : 'install';
+  link.hidden = state === 'missing';
+  link.dataset.state = state;
+  $('connection-label').textContent = {
+    local: t('localWhisper'), install: t('install'), missing: t('setup'), saved: t('groqSaved'), ok: t('groqOk'), error: t('groqFailure'),
+  }[state];
+}
+
 function validateGroqConnection() {
+  updateRecordButton();
+  updateConnectionLabel(groqApiKey ? 'saved' : 'missing');
   if (!badgeDiagGroq) return;
   if (!groqApiKey) {
-    I18n.text(badgeDiagGroq, 'notConfigured');
+    badgeDiagGroq.textContent = t('notConfigured');
     badgeDiagGroq.className = 'badge badge-warning';
     return;
   }
-  I18n.text(badgeDiagGroq, 'configured');
-  badgeDiagGroq.className = 'badge badge-success';
+  badgeDiagGroq.textContent = t('configured');
+  badgeDiagGroq.className = 'badge';
 }
 
-function setTestResult(status, key, values) {
+function setTestResult(status, text) {
   if (!groqTestResult) return;
   groqTestResult.classList.add('visible');
   groqTestResult.dataset.status = status;
-  I18n.text(groqTestText, key, values);
+  groqTestText.textContent = text;
   const icon = { pending: 'i-refresh', ok: 'i-check', error: 'i-alert' }[status] || 'i-info';
   const use = groqTestIcon && groqTestIcon.firstElementChild;
   if (use) use.setAttribute('href', `#${icon}`);
@@ -1630,32 +2102,34 @@ function setTestResult(status, key, values) {
 
 async function runGroqLatencyTest() {
   if (!groqApiKey) {
-    setTestResult('error', 'keyBeforeTest');
+    setTestResult('error', t('keyBeforeTest'));
     return;
   }
-  if (!IS_TAURI_ENV) {
-    setTestResult('error', 'testInApp');
+  if (!hasDesktop) {
+    setTestResult('error', t('testInApp'));
     return;
   }
 
   btnTestGroqAudio.disabled = true;
-  setTestResult('pending', 'sendingTestAudio');
+  setTestResult('pending', t('sendingTestAudio'));
 
-  const mode = currentMode === VOICE_MODES.CODE ? 'Code' : 'Chat';
-  const transcriptionModel = transcriptionModelForMode(currentMode);
+  const args = { apiKey: groqApiKey, transcriptionModel: transcriptionModelForMode(currentMode), dictationLanguage: selectDictationLanguage.value };
   try {
-    const res = await tauriInvoke('test_groq_latency', {
-      apiKey: groqApiKey,
-      transcriptionModel,
-      dictationLanguage: selectDictationLanguage.value,
-    });
-    setTestResult('ok', 'latencyResult', { mode, model: transcriptionModel, ms: res.latency_ms });
-    I18n.text(badgeDiagGroq, 'latencyBadge', { ms: res.latency_ms });
+    if (electron) {
+      const tone = Float32Array.from({ length: 8000 }, (_, i) => Math.sin(2 * Math.PI * 440 * i / 16000) * 0.1);
+      args.audio = await blobToBase64(encodePcmToWav([tone], 16000));
+    }
+    const res = await desktopInvoke('test_groq_latency', args);
+    if (args.apiKey !== groqApiKey) return;
+    setTestResult('ok', t('latencyResult', {mode: currentMode, model: args.transcriptionModel, ms: res.latency_ms}));
+    updateConnectionLabel('ok');
+    badgeDiagGroq.textContent = `${res.latency_ms} ms`;
     badgeDiagGroq.className = 'badge badge-success';
   } catch (err) {
-    const error = groqErrorMessage(err);
-    setTestResult('error', error.key, error.values);
-    I18n.text(badgeDiagGroq, 'connectionError');
+    if (args.apiKey !== groqApiKey) return;
+    setTestResult('error', t('transcriptionFailed', {reason: groqErrorMessage(err)}));
+    updateConnectionLabel('error');
+    badgeDiagGroq.textContent = t('connectionError');
     badgeDiagGroq.className = 'badge badge-warning';
   } finally {
     btnTestGroqAudio.disabled = false;
@@ -1668,20 +2142,26 @@ async function runGroqLatencyTest() {
 async function init() {
   await loadSettings();
 
-  if (lblSidebarHotkey) lblSidebarHotkey.textContent = hotkey;
   if (badgeDiagHotkey) badgeDiagHotkey.textContent = hotkey;
   if (inputHotkey) inputHotkey.value = hotkey;
   if (selectHotkeyMode) selectHotkeyMode.value = hotkeyMode;
   if (inputGroqKey) inputGroqKey.value = groqApiKey;
   document.querySelectorAll('.btn-preset-hotkey').forEach((b) => b.classList.toggle('active', b.dataset.key === hotkey));
 
-  updateModeBadges();
-  renderDictionaryTags();
-  setHotkeyHint();
-  validateGroqConnection();
-  updateOrbStatus();
   setupLanguagePicker();
-  if (startInOrb && preferredLanguage) {
+  for (const select of [selectDictationLanguage, selectChatTranscriptionModel, selectCodeTranscriptionModel, selectCodeModel]) {
+    select.addEventListener('change', persistSettings);
+  }
+  initProvider();
+  updateStatsDisplay();
+  renderDictionaryTags();
+  updateShortcutHint();
+  if (electron) {
+    electron.onToggle(toggleRecording);
+    electron.onExpand(() => switchToDashboardMode());
+    applyNewHotkey(hotkey);
+  }
+  if (hasDesktop && startInOrb && (preferredLanguage || electron)) {
     switchToOrbMode();
   } else {
     switchToDashboardMode();
@@ -1690,14 +2170,17 @@ async function init() {
   // --- Navegação ---
   navItems.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
+  $('edit-shortcuts').addEventListener('click', () => switchTab('preferences'));
+  $('show-history').addEventListener('click', () => switchTab('history'));
+  $('connection-shortcut').addEventListener('click', () => switchTab('system'));
   // --- Janela ---
-  if (winMinBtn) winMinBtn.addEventListener('click', () => tauriInvoke('minimize_window'));
-  if (winCloseBtn) winCloseBtn.addEventListener('click', () => tauriInvoke('hide_to_tray'));
+  if (winMinBtn) winMinBtn.addEventListener('click', () => desktopInvoke('minimize_window'));
+  if (winCloseBtn) winCloseBtn.addEventListener('click', () => desktopInvoke('hide_to_tray'));
   if (btnGotoPill) btnGotoPill.addEventListener('click', () => switchToOrbMode());
-  if (btnExpandDashboard) btnExpandDashboard.addEventListener('click', () => switchToDashboardMode(groqApiKey ? 'dictation' : 'system'));
+  if (btnExpandDashboard) btnExpandDashboard.addEventListener('click', () => switchToDashboardMode(canDictate() ? 'dictation' : 'system'));
   if (btnOrbCopy) btnOrbCopy.addEventListener('click', () => copyToClipboard(lastTranscribedText, undefined, btnOrbCopy));
 
-  const openPanel = () => switchToDashboardMode(groqApiKey ? 'dictation' : 'system');
+  const openPanel = () => switchToDashboardMode(canDictate() ? 'dictation' : 'system');
   if (btnPillStatus) {
     btnPillStatus.addEventListener('click', openPanel);
     btnPillStatus.addEventListener('keydown', (e) => {
@@ -1710,38 +2193,18 @@ async function init() {
 
   // --- Orbe: arrasto e acompanhamento da janela do SO ---
   setupOrbDragging();
-  // Cada expandir/recolher redimensiona a janela do SO, e o GDK sintetiza um
-  // par leave/enter de ponteiro a cada mudança de geometria (no Wayland o
-  // "enter" de volta pode demorar mais que o compositor leva para assentar o
-  // tamanho). Recolher direto no `mouseleave` fazia a cápsula fechar no meio
-  // do caminho até o botão e reabrir em seguida — um laço de abre/fecha.
-  // Regra: só recolhe se, passado o período de graça, nenhum movimento do
-  // ponteiro dentro da janela foi visto desde o último leave.
   if (orbView) {
-    orbView.addEventListener('mouseenter', orbPointerEnter);
-    orbView.addEventListener('mousemove', orbPointerEnter);
-    orbView.addEventListener('mouseleave', (e) => {
-      orbPointerInside = false;
-      // Saída real recolhe na hora. Só espera o período de graça quando o
-      // leave chega logo após um redimensionamento e o ponteiro ainda está
-      // dentro do viewport — a assinatura do leave sintético do GDK.
-      const inside = e.clientX >= 0 && e.clientY >= 0
-        && e.clientX < window.innerWidth && e.clientY < window.innerHeight;
-      const recentResize = performance.now() - orbResizeAt < ORB_RESIZE_SETTLE_MS;
-      pageLog(`mouseleave inside=${inside} recentResize=${recentResize} expandido=${isOrbExpanded}`);
-      if (inside && recentResize) scheduleOrbHoverCollapse();
-      else if (isOrbMode) { clearTimeout(orbHoverTimer); collapseOrb(0); }
-    });
-    orbView.addEventListener('focusin', () => { if (isOrbMode) expandOrb(); });
-    orbView.addEventListener('focusout', scheduleOrbHoverCollapse);
+    orbView.addEventListener('mouseenter', orbPointerMove);
+    orbView.addEventListener('mousemove', orbPointerMove);
+    orbView.addEventListener('mouseleave', orbPointerLeave);
+    orbView.addEventListener('focusin', expandOrb);
+    orbView.addEventListener('focusout', orbPointerLeave);
   }
-  document.addEventListener('mouseleave', () => {
-    orbPointerInside = false;
-    scheduleOrbHoverCollapse();
-  });
+  document.addEventListener('mouseleave', orbPointerLeave);
   window.addEventListener('blur', orbFocusLost);
 
   // --- Gravação ---
+  $('stop-from-titlebar').addEventListener('click', requestStop);
   setupMicTriggers(mainMicBtn);
   setupMicTriggers(pillMicBtn);
   if (pillBtnCode) pillBtnCode.addEventListener('click', () => setMode(VOICE_MODES.CODE));
@@ -1752,43 +2215,27 @@ async function init() {
   if (inputHotkey) {
     inputHotkey.addEventListener('click', startShortcutCapture);
     inputHotkey.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
+      if (!isCapturingShortcut && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
+        e.stopPropagation();
         startShortcutCapture();
       }
     });
   }
   window.addEventListener('keydown', handleGlobalKeyDown);
   document.querySelectorAll('.btn-preset-hotkey').forEach((btn) => {
-    btn.addEventListener('click', () => applyNewHotkey(btn.dataset.key));
+    btn.addEventListener('click', () => {
+      if (isCapturingShortcut) endShortcutCapture();
+      applyNewHotkey(btn.dataset.key);
+    });
   });
 
-  if (btnSaveShortcutSettings) {
-    btnSaveShortcutSettings.addEventListener('click', () => {
-      hotkeyMode = selectHotkeyMode.value;
-      persistSettings();
-      setFeedback(
-        hotkeyMode === HOTKEY_MODES.PTT
-          ? 'holdApplied'
-          : 'toggleApplied',
-        'ok'
-      );
-    });
-  }
-
-  if (selectDefaultMode) {
-    selectDefaultMode.addEventListener('change', () => {
-      setMode(selectDefaultMode.value);
-      setFeedback(
-        currentMode === VOICE_MODES.CODE
-          ? 'codeApplied'
-          : 'chatApplied',
-        'ok'
-      );
-    });
-  }
-
-  selectDictationLanguage.addEventListener('change', persistSettings);
+  selectHotkeyMode.addEventListener('change', () => {
+    hotkeyMode = selectHotkeyMode.value;
+    persistSettings();
+    updateShortcutHint();
+  });
+  voiceButtons.forEach(button => button.addEventListener('click', () => setMode(button.dataset.voice)));
 
   if (checkStartInOrb) {
     checkStartInOrb.checked = startInOrb;
@@ -1797,28 +2244,24 @@ async function init() {
       persistSettings();
       setFeedback(
         startInOrb
-          ? 'startInOrbApplied'
-          : 'startInDashboardApplied',
+          ? t('startInOrbApplied')
+          : t('startInDashboardApplied'),
         'ok'
       );
     });
   }
 
   // --- Microfone ---
-  if (btnVuTest) btnVuTest.addEventListener('click', toggleVuTest);
-  if (btnReloadMics) {
-    btnReloadMics.addEventListener('click', async () => {
-      await loadAudioInputDevices();
-      setFeedback('micListRefreshed', 'ok');
-    });
-  }
-  if (selectMicDevice) {
-    selectMicDevice.addEventListener('change', () => localStorage.setItem('mic_device', selectMicDevice.value));
-  }
+  initMicrophones();
 
   // --- Dicionário ---
-  if (btnSubmitTag) btnSubmitTag.addEventListener('click', handleAddTag);
-  if (inputNewTag) inputNewTag.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleAddTag(); });
+  termSearch.addEventListener('input', renderDictionaryTags);
+  dictionaryForm?.addEventListener('submit', saveDictionaryTerm);
+  dictionaryForm?.addEventListener('input', () => {
+    inputNewTag.setCustomValidity('');
+    inputTagExample.setCustomValidity('');
+  });
+  btnCancelTag?.addEventListener('click', resetDictionaryForm);
 
   // --- Histórico ---
   if (inputHistorySearch) {
@@ -1831,55 +2274,39 @@ async function init() {
     if (!btn) return;
     btn.addEventListener('click', () => {
       historyFilterMode = mode;
-      [btnFilterAll, btnFilterCode, btnFilterChat].forEach((b) => { if (b) b.classList.toggle('active', b === btn); });
+      [btnFilterAll, btnFilterCode, btnFilterChat].forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
       renderHistoryList();
     });
   };
   bindFilter(btnFilterAll, 'all');
   bindFilter(btnFilterCode, 'code');
   bindFilter(btnFilterChat, 'chat');
-  if (btnWipeHistory) {
-    const wipeIcon = btnWipeHistory.querySelector('use');
-    const wipeDefaultHref = wipeIcon ? wipeIcon.getAttribute('href') : null;
-    let wipeConfirmTimeout = null;
-    const resetWipeConfirm = () => {
-      if (wipeConfirmTimeout) { clearTimeout(wipeConfirmTimeout); wipeConfirmTimeout = null; }
-      btnWipeHistory.classList.remove('confirm-danger');
-      I18n.attribute(btnWipeHistory, 'title', 'clearHistory');
-      I18n.attribute(btnWipeHistory, 'aria-label', 'clearHistory');
-      if (wipeIcon && wipeDefaultHref) wipeIcon.setAttribute('href', wipeDefaultHref);
-    };
-    btnWipeHistory.addEventListener('click', () => {
-      if (historyLog.length === 0) return;
-      if (!wipeConfirmTimeout) {
-        btnWipeHistory.classList.add('confirm-danger');
-        I18n.attribute(btnWipeHistory, 'title', 'confirmClearHistory');
-        I18n.attribute(btnWipeHistory, 'aria-label', 'confirmClearHistory');
-        if (wipeIcon) wipeIcon.setAttribute('href', '#i-alert');
-        wipeConfirmTimeout = setTimeout(resetWipeConfirm, 2500);
-        return;
-      }
-      resetWipeConfirm();
-      historyLog = [];
-      localStorage.setItem('voice_history', JSON.stringify(historyLog));
-      renderHistoryList();
-      setFeedback('historyCleared', 'ok');
-    });
-  }
+  const wipeDialog = $('wipe-dialog');
+  btnWipeHistory.addEventListener('click', () => {
+    wipeDialog.returnValue = '';
+    wipeDialog.showModal();
+  });
+  wipeDialog.addEventListener('close', () => {
+    if (wipeDialog.returnValue !== 'erase') return;
+    historyLog = [];
+    localStorage.setItem('voice_history', '[]');
+    resetHistoryFilters();
+    renderHistoryList();
+    renderRecents();
+    setFeedback(t('historyCleared'), 'ok');
+  });
 
   // --- Groq ---
-  selectChatTranscriptionModel.addEventListener('change', persistSettings);
-  selectCodeTranscriptionModel.addEventListener('change', persistSettings);
-  selectCodeModel.addEventListener('change', persistSettings);
-  if (btnConfirmGroqKey) {
-    btnConfirmGroqKey.addEventListener('click', () => {
-      groqApiKey = inputGroqKey.value.trim();
-      persistSettings();
-      validateGroqConnection();
-      updateOrbStatus();
-      setFeedback(groqApiKey ? 'keySaved' : 'keyRemoved', groqApiKey ? 'ok' : 'warn');
-    });
-  }
+  keyForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    groqApiKey = inputGroqKey.value.trim();
+    persistSettings();
+    groqTestResult.classList.remove('visible');
+    validateGroqConnection();
+    updateOrbStatus();
+    renderRecents();
+    setFeedback(groqApiKey ? t('keySaved') : t('keyRemoved'), groqApiKey ? 'ok' : 'warn');
+  });
   if (btnTestGroqAudio) btnTestGroqAudio.addEventListener('click', runGroqLatencyTest);
 
   // --- Eventos nativos ---
@@ -1929,6 +2356,7 @@ async function init() {
     if (preferredLanguage) applyNewHotkey(hotkey);
   }
 
+  window.addEventListener('resize', revealOrbControls);
   window.addEventListener('resize', resizeCanvases);
   resizeCanvases();
 }

@@ -34,24 +34,35 @@ Windows uses WebView2. Automatic pasting works in windows running at the same pr
 
 On Windows, choose your interface language in the installer. On macOS and Linux, the language picker opens the first time you launch OrbVoice. You can change the language anytime under **Connection → Interface language**. Available languages are Brazilian Portuguese, English, Spanish, French, German, and Simplified Chinese.
 
-1. Create an API key in the [Groq console](https://console.groq.com/keys).
-2. Open **Connection** in the OrbVoice dashboard, save your key, and allow microphone access.
+1. Under **Connection**, choose **Local AI** or **Groq**. For Groq, save a key from the [Groq console](https://console.groq.com/keys).
+2. In **Dictation**, choose a microphone and allow access. **Chat** keeps the spoken language. **Code** translates speech into English with local Whisper or uses GPT-OSS on Groq to create an English coding prompt.
 3. Press **Alt + V**, speak, and press the shortcut again. When automatic pasting is available, OrbVoice inserts the text in the active field.
 
-- **Chat** uses Whisper to transcribe your speech in the language you speak.
-- **Code** uses GPT-OSS to turn the transcription into a technical prompt in English.
-- In **Dictation and shortcuts → Dictation language**, leave detection on automatic or choose Portuguese, English, Spanish, French, German, or Chinese. This setting is independent of the interface language.
-- The dashboard lets you select models, set a push-to-talk shortcut, add terms to the technical dictionary, and search or copy past transcriptions.
+Under **Preferences → Dictation language**, leave detection on automatic or choose Portuguese, English, Spanish, French, German, or Chinese. Add terms and examples under **Dictionary**. Search, copy or reinsert your last 50 dictations under **History**.
+
+## Local Whisper
+
+Open **Connection → Local AI**, choose a model and click **Download and use**, then **Go to dictation**. [whisper.cpp](https://github.com/ggml-org/whisper.cpp) runs on the CPU. Model downloads are optional and separate from the installer.
+
+| Model | Size | File |
+| --- | ---: | --- |
+| Tiny · lightest | 32 MB | `ggml-tiny-q5_1.bin` |
+| Base · balanced | 60 MB | `ggml-base-q5_1.bin` |
+| Small · more accurate | 190 MB | `ggml-small-q5_1.bin` |
+
+For offline installation, transfer the exact file listed above from [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp/tree/main), select the corresponding model and click **Import .bin**. OrbVoice checks the size and SHA-256 before storing a copy in its app data directory. **Remove** deletes only the installed copy.
 
 ## Privacy
 
-When you stop recording, OrbVoice sends the audio and your technical dictionary terms to Groq for transcription. In Code mode, it also sends the transcript to Groq for refinement. Your API key authenticates these requests and is stored locally in plain text. Model availability and limits depend on your Groq account. [Groq privacy policy](https://groq.com/privacy-policy/)
+With **Local AI**, audio and dictionary entries stay on the device. After installation, dictation works offline without an API key. If a local request fails, OrbVoice keeps the local setting.
+
+With **Groq**, OrbVoice sends audio, dictionary terms and examples to Groq for transcription. In Code mode, it also sends the transcript to Groq for refinement. Your API key authenticates these requests and is stored locally in plain text. Model availability and limits depend on your Groq account. [Groq privacy policy](https://groq.com/privacy-policy/)
 
 Your dictation history stays on your device and can be cleared from the dashboard. Automatic pasting uses the system clipboard.
 
 ## Development
 
-Install Node.js 24, stable Rust, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. On Windows, use the Rust MSVC toolchain.
+Install Node.js 24, stable Rust, CMake, a C/C++ compiler, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. On Windows, use the Rust MSVC toolchain.
 
 ```sh
 npm ci --ignore-scripts
@@ -60,6 +71,8 @@ npm run tauri:build
 ```
 
 Installers are saved under `src-tauri/target/release/bundle/`. The [installer workflow](.github/workflows/installers.yml) builds natively on Linux, Windows, and macOS and uploads installers as GitHub Actions artifacts.
+
+Run `node --test tests/*.test.js` and `cargo test --locked --workspace --manifest-path src-tauri/Cargo.toml` to check dictation and the local engine. For Electron development, run `npm run build:local` before `npm start`. Tauri builds include the engine.
 
 ## License
 

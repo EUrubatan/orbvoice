@@ -117,6 +117,7 @@ impl GroqClient {
         language: DictationLanguage,
         audio_wav_bytes: Vec<u8>,
         custom_dictionary: &[String],
+        examples: &std::collections::HashMap<String, String>,
     ) -> Result<String, GroqError> {
         let part = Part::bytes(audio_wav_bytes)
             .file_name("audio.wav")
@@ -132,7 +133,7 @@ impl GroqClient {
             form = form.text("language", code);
         }
         if !custom_dictionary.is_empty() {
-            form = form.text("prompt", custom_dictionary.join(", "));
+            form = form.text("prompt", orb_whisper::transcription_prompt(custom_dictionary, examples));
         }
 
         let res = self
@@ -209,7 +210,7 @@ impl GroqClient {
         let header_and_samples = generate_synthetic_wav(8000);
 
         let transcription = self
-            .transcribe_audio(api_key, model, language, header_and_samples, &[])
+            .transcribe_audio(api_key, model, language, header_and_samples, &[], &Default::default())
             .await?;
 
         let elapsed_ms = start.elapsed().as_millis();
