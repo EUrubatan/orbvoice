@@ -4,7 +4,7 @@ pub mod paste;
 pub mod shortcuts;
 
 use base64::prelude::*;
-use groq::{CodeModel, GroqClient, GroqError, TranscriptionModel};
+use groq::{CodeModel, DictationLanguage, GroqClient, GroqError, TranscriptionModel};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,8 @@ pub struct VoiceProcessRequest {
     pub dictionary: Vec<String>,
     #[serde(default)]
     pub transcription_model: TranscriptionModel,
+    #[serde(default)]
+    pub dictation_language: DictationLanguage,
     #[serde(default)]
     pub code_model: CodeModel,
 }
@@ -659,6 +661,7 @@ async fn process_audio_groq(
         .transcribe_audio(
             &request.api_key,
             request.transcription_model,
+            request.dictation_language,
             audio_bytes,
             &request.dictionary,
         )
@@ -705,10 +708,15 @@ async fn test_groq_latency(
     state: tauri::State<'_, AppState>,
     api_key: String,
     transcription_model: Option<TranscriptionModel>,
+    dictation_language: Option<DictationLanguage>,
 ) -> Result<LatencyResult, GroqError> {
     let (latency, _transcription) = state
         .groq
-        .test_audio_latency(&api_key, transcription_model.unwrap_or_default())
+        .test_audio_latency(
+            &api_key,
+            transcription_model.unwrap_or_default(),
+            dictation_language.unwrap_or_default(),
+        )
         .await?;
     Ok(LatencyResult {
         latency_ms: latency as u64,

@@ -1023,12 +1023,30 @@
             <div class="row">
               <div class="row-text">
                 <div class="row-label" data-i18n="voiceAction">O que fazer com a fala</div>
-                <div class="row-hint" data-i18n="voiceModeHint">Code traduz português para um prompt técnico em inglês. Chat transcreve em português, sem alterar.</div>
+                <div class="row-hint" data-i18n="voiceModeHint">Code transforma a fala em um prompt técnico em inglês. Chat transcreve no idioma falado.</div>
               </div>
               <div class="row-control">
                 <select id="select-default-mode" aria-label="Modo de voz" data-i18n-aria-label="voiceMode">
-                  <option value="code" data-i18n="codeOption">Code — PT para prompt técnico em EN</option>
-                  <option value="chat" data-i18n="chatOption">Chat — transcrição em português</option>
+                  <option value="code" data-i18n="codeOption">Code — prompt técnico em inglês</option>
+                  <option value="chat" data-i18n="chatOption">Chat — transcrição no idioma falado</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="row-text">
+                <label class="row-label" for="select-dictation-language" data-i18n="dictationLanguage">Idioma do ditado</label>
+                <div class="row-hint" data-i18n="dictationLanguageHint">O Whisper pode identificar o idioma automaticamente. Escolha um idioma se você costuma ditar nele.</div>
+              </div>
+              <div class="row-control">
+                <select id="select-dictation-language">
+                  <option value="auto" data-i18n="detectLanguage">Detectar automaticamente</option>
+                  <option value="pt" lang="pt">Português</option>
+                  <option value="en" lang="en">English</option>
+                  <option value="es" lang="es">Español</option>
+                  <option value="fr" lang="fr">Français</option>
+                  <option value="de" lang="de">Deutsch</option>
+                  <option value="zh" lang="zh">中文</option>
                 </select>
               </div>
             </div>

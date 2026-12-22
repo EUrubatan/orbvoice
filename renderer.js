@@ -91,6 +91,7 @@ const hotkeyInstructionLbl = document.getElementById('hotkey-instruction-lbl');
 
 // DOM - Language & Modes
 const selectDefaultMode = document.getElementById('select-default-mode');
+const selectDictationLanguage = document.getElementById('select-dictation-language');
 
 // DOM - Dictionary
 const inputNewTag = document.getElementById('input-new-tag');
@@ -128,6 +129,10 @@ function init() {
     if (badgeDiagHotkey) badgeDiagHotkey.innerText = hotkey;
     if (selectHotkeyMode) selectHotkeyMode.value = hotkeyMode;
     if (selectDefaultMode) selectDefaultMode.value = currentMode;
+    const savedLanguage = localStorage.getItem('dictation_language');
+    if (Array.from(selectDictationLanguage.options).some((option) => option.value === savedLanguage)) {
+      selectDictationLanguage.value = savedLanguage;
+    }
     if (inputGroqKey) inputGroqKey.value = groqApiKey;
 
     // Inicia no Dashboard completo para fácil configuração
@@ -196,9 +201,13 @@ function init() {
   if (selectDefaultMode) {
     selectDefaultMode.addEventListener('change', () => {
       setMode(selectDefaultMode.value);
-      setLiveFeedback(`✅ Modo de voz alterado para: ${currentMode === 'code' ? 'Modo Code (PT->EN)' : 'Modo Chat (PT)'}`);
+      setLiveFeedback(`✅ Modo de voz alterado para: ${currentMode === 'code' ? 'Code' : 'Chat'}`);
     });
   }
+
+  selectDictationLanguage.addEventListener('change', () => {
+    localStorage.setItem('dictation_language', selectDictationLanguage.value);
+  });
 
   // Busca no Histórico
   if (inputHistorySearch) {
@@ -508,6 +517,7 @@ async function processAudio(audioWavBlob) {
               mode: currentMode,
               audio_base64: base64Data,
               dictionary: customDictionary,
+              dictation_language: selectDictationLanguage.value,
             },
           });
 
@@ -536,6 +546,9 @@ async function processAudio(audioWavBlob) {
         formData.append('file', audioWavBlob, 'audio.wav');
         formData.append('model', 'whisper-large-v3');
         formData.append('response_format', 'json');
+        if (selectDictationLanguage.value !== 'auto') {
+          formData.append('language', selectDictationLanguage.value);
+        }
         if (customDictionary.length > 0) {
           formData.append('prompt', customDictionary.join(', '));
         }

@@ -5,7 +5,7 @@
 <h1 align="center">OrbVoice</h1>
 
 <p align="center">
-  Portuguese voice dictation for any text field, with a floating orb and a global shortcut.
+  Multilingual voice dictation for any text field, with a floating orb and a global shortcut.
 </p>
 
 <p align="center">
@@ -38,8 +38,9 @@ On Windows, choose your interface language in the installer. On macOS and Linux,
 2. Open **Connection** in the OrbVoice dashboard, save your key, and allow microphone access.
 3. Press **Alt + V**, speak, and press the shortcut again. When automatic pasting is available, OrbVoice inserts the text in the active field.
 
-- **Chat** transcribes Portuguese speech with Whisper.
+- **Chat** uses Whisper to transcribe your speech in the language you speak.
 - **Code** uses GPT-OSS to turn the transcription into a technical prompt in English.
+- In **Dictation and shortcuts → Dictation language**, leave detection on automatic or choose Portuguese, English, Spanish, French, German, or Chinese. This setting is independent of the interface language.
 - The dashboard lets you select models, set a push-to-talk shortcut, add terms to the technical dictionary, and search or copy past transcriptions.
 
 ## Privacy

@@ -1,7 +1,7 @@
 {
   "name": "open-voice-shell",
   "version": "1.0.0",
-  "description": "Widget de Voz Flutuante Open-Source com Modo Code (PT->EN) e Modo Chat via Groq LPU",
+  "description": "Multilingual voice dictation with a floating orb and English coding prompts via Groq",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

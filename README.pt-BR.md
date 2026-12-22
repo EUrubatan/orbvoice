@@ -5,7 +5,7 @@
 <h1 align="center">OrbVoice</h1>
 
 <p align="center">
-  Ditado em português para qualquer campo de texto, com um orbe flutuante e atalho global.
+  Ditado em vários idiomas para qualquer campo de texto, com um orbe flutuante e atalho global.
 </p>
 
 <p align="center">
@@ -38,8 +38,9 @@ No Windows, escolha o idioma ao abrir o instalador. No macOS e no Linux, o selet
 2. No painel do OrbVoice, abra **Conexão**, salve a chave e permita o acesso ao microfone.
 3. Pressione **Alt + V**, fale e pressione o atalho novamente. O OrbVoice insere o texto no campo em foco quando a colagem automática está disponível.
 
-- **Chat** transcreve sua fala em português com Whisper.
+- **Chat** usa o Whisper para transcrever sua fala no idioma falado.
 - **Code** usa GPT-OSS para transformar a transcrição em um prompt técnico em inglês.
+- Em **Ditado e atalhos → Idioma do ditado**, use a detecção automática ou escolha português, inglês, espanhol, francês, alemão ou chinês. Essa configuração é independente do idioma da interface.
 - O painel permite escolher os modelos, configurar um atalho de pressionar e segurar, adicionar termos ao dicionário e buscar ou copiar transcrições do histórico.
 
 ## Privacidade

@@ -45,6 +45,39 @@ impl TranscriptionModel {
 }
 
 #[derive(Clone, Copy, Default, Deserialize)]
+pub enum DictationLanguage {
+    #[default]
+    #[serde(rename = "auto")]
+    Automatic,
+    #[serde(rename = "pt")]
+    Portuguese,
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "es")]
+    Spanish,
+    #[serde(rename = "fr")]
+    French,
+    #[serde(rename = "de")]
+    German,
+    #[serde(rename = "zh")]
+    Chinese,
+}
+
+impl DictationLanguage {
+    fn code(self) -> Option<&'static str> {
+        match self {
+            Self::Automatic => None,
+            Self::Portuguese => Some("pt"),
+            Self::English => Some("en"),
+            Self::Spanish => Some("es"),
+            Self::French => Some("fr"),
+            Self::German => Some("de"),
+            Self::Chinese => Some("zh"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
 pub enum CodeModel {
     #[default]
     #[serde(rename = "openai/gpt-oss-120b")]
@@ -81,6 +114,7 @@ impl GroqClient {
         &self,
         api_key: &str,
         model: TranscriptionModel,
+        language: DictationLanguage,
         audio_wav_bytes: Vec<u8>,
         custom_dictionary: &[String],
     ) -> Result<String, GroqError> {
@@ -94,12 +128,11 @@ impl GroqClient {
             .text("model", model.id())
             .text("response_format", "verbose_json");
 
+        if let Some(code) = language.code() {
+            form = form.text("language", code);
+        }
         if !custom_dictionary.is_empty() {
-            let prompt = format!(
-                "Ditado técnico em português do Brasil. Vocabulário: {}.",
-                custom_dictionary.join(", ")
-            );
-            form = form.text("prompt", prompt);
+            form = form.text("prompt", custom_dictionary.join(", "));
         }
 
         let res = self
@@ -119,7 +152,7 @@ impl GroqClient {
         read_transcript(&json_body)
     }
 
-    /// Refina o texto transcrito em Code Mode (PT-BR -> Prompt técnico em inglês)
+    /// Refina o texto transcrito em um prompt técnico em inglês no modo Code.
     pub async fn refine_prompt_for_code(
         &self,
         api_key: &str,
@@ -168,6 +201,7 @@ impl GroqClient {
         &self,
         api_key: &str,
         model: TranscriptionModel,
+        language: DictationLanguage,
     ) -> Result<(u128, String), GroqError> {
         let start = Instant::now();
 
@@ -175,7 +209,7 @@ impl GroqClient {
         let header_and_samples = generate_synthetic_wav(8000);
 
         let transcription = self
-            .transcribe_audio(api_key, model, header_and_samples, &[])
+            .transcribe_audio(api_key, model, language, header_and_samples, &[])
             .await?;
 
         let elapsed_ms = start.elapsed().as_millis();
@@ -196,10 +230,9 @@ fn read_transcript(body: &Value) -> Result<String, GroqError> {
                 !likely_noise && !uncertain
             })
             .filter_map(|segment| segment["text"].as_str())
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "));
+            .collect::<String>()
+            .trim()
+            .to_owned());
     }
 
     body["text"]
@@ -282,8 +315,27 @@ fn generate_synthetic_wav(num_samples: usize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_refined_text, read_transcript};
+    use super::{read_refined_text, read_transcript, DictationLanguage};
     use serde_json::json;
+
+    #[test]
+    fn dictation_settings_use_whisper_language_codes() {
+        assert!(DictationLanguage::default().code().is_none());
+        for code in ["pt", "en", "es", "fr", "de", "zh"] {
+            let language: DictationLanguage = serde_json::from_value(json!(code)).unwrap();
+            assert_eq!(language.code(), Some(code));
+        }
+        let automatic: DictationLanguage = serde_json::from_value(json!("auto")).unwrap();
+        assert!(automatic.code().is_none());
+    }
+
+    #[test]
+    fn transcript_preserves_whisper_spacing_in_multiple_languages() {
+        let english = json!({ "segments": [{ "text": " Open" }, { "text": " the file." }] });
+        let chinese = json!({ "segments": [{ "text": "请打开" }, { "text": "设置。" }] });
+        assert_eq!(read_transcript(&english).unwrap(), "Open the file.");
+        assert_eq!(read_transcript(&chinese).unwrap(), "请打开设置。");
+    }
 
     #[test]
     fn transcript_keeps_confident_speech_and_rejects_noise() {

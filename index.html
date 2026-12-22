@@ -819,8 +819,21 @@
             <div class="form-group" style="margin-top: 6px;">
               <label class="form-label">Modo de Voz Ativo</label>
               <select id="select-default-mode">
-                <option value="code">Modo Code (Ditado em PT ➔ Prompt Técnico em EN para IDEs)</option>
-                <option value="chat">Modo Chat (Conversação natural em Português BR sem tradução)</option>
+                <option value="code">Modo Code (prompt técnico em inglês)</option>
+                <option value="chat">Modo Chat (transcrição no idioma falado)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="select-dictation-language">Idioma do ditado</label>
+              <select id="select-dictation-language">
+                <option value="auto">Detectar automaticamente</option>
+                <option value="pt" lang="pt">Português</option>
+                <option value="en" lang="en">English</option>
+                <option value="es" lang="es">Español</option>
+                <option value="fr" lang="fr">Français</option>
+                <option value="de" lang="de">Deutsch</option>
+                <option value="zh" lang="zh">中文</option>
               </select>
             </div>
           </div>
@@ -1023,7 +1036,7 @@
 
       <div class="pill-mode-toggle">
         <button class="pill-mode-btn active code" id="pill-btn-code" title="Modo Code (Traduz PT -> Código em Inglês)">⚡ CODE</button>
-        <button class="pill-mode-btn" id="pill-btn-chat" title="Modo Chat (Transcrição natural em Português)">💬 CHAT</button>
+        <button class="pill-mode-btn" id="pill-btn-chat" title="Modo Chat (transcrição no idioma falado)">💬 CHAT</button>
       </div>
 
       <button class="pill-settings-btn" id="btn-expand-dashboard" title="Abrir Configurações & Painel Completo">

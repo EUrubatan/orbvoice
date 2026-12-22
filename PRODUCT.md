@@ -8,14 +8,14 @@ desktop (Windows, macOS, Linux)
 
 ## Users
 - **Desenvolvedores e Engenheiros de Software**: Profissionais que utilizam IDEs e editores (VS Code, Cursor, Windsurf, Claude Code, terminais) e desejam transformar comandos de voz rápidos em código e instruções técnicas em inglês com máxima precisão e zero fricção.
-- **Criadores e Usuários de Produtividade Geral**: Usuários em ambiente desktop que buscam ditar mensagens, e-mails, notas e comandos conversacionais em português natural diretamente em qualquer aplicação ativa, sem custo de licenças proprietárias.
+- **Criadores e Usuários de Produtividade Geral**: Usuários em ambiente desktop que buscam ditar mensagens, e-mails, notas e comandos conversacionais no idioma em que falam, diretamente em qualquer aplicação ativa, sem custo de licenças proprietárias.
 
 ## Product Purpose
-O **Open Voice Shell** é um instrumento de voz flutuante ultra-rápido, gratuito e 100% open-source para desktop. Usa o Whisper Large v3 na Groq para ditado no sistema operacional e o GPT-OSS 120B para transformar comandos falados em português em instruções técnicas em inglês.
+O **Open Voice Shell** é um instrumento de voz flutuante ultra-rápido, gratuito e 100% open-source para desktop. Usa o Whisper Large v3 na Groq para ditado em vários idiomas e o GPT-OSS 120B para transformar a fala em instruções técnicas em inglês.
 
 ## Positioning
 Alternativa open-source, de latência ultrabaixa e com custo zero (via API gratuita da Groq) a soluções proprietárias de mercado. Diferencia-se por:
-1. **Modo Code Especializado**: Ditar em português (*"cria uma rota de checkout no express com validação zod"*) e receber a instrução técnica exata refinada em inglês pronta na área de transferência e colada no app ativo.
+1. **Modo Code Especializado**: Ditar no idioma de sua preferência e receber a instrução técnica refinada em inglês, pronta na área de transferência e colada no app ativo.
 2. **Dicionário Técnico Protegido** orienta o Whisper e o GPT-OSS a preservar termos como TypeScript, MCP, Supabase, React, Rust, Electron e nomes de bibliotecas.
 3. **Privacidade e Controle**: Execução leve, sem telemetria invasiva ou assinaturas pagas.
 

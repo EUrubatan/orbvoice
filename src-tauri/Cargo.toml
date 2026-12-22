@@ -1,6 +1,6 @@
 [package]
 name = "orbvoice"
-version = "0.1.7"
+version = "0.1.8"
 description = "High-precision voice shell for developers and power users"
 license = "MIT"
 authors = ["OrbVoice Team"]

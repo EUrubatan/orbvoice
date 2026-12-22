@@ -118,6 +118,7 @@ const pillBtnChat = $('pill-btn-chat');
 const btnOrbCopy = $('btn-orb-copy');
 
 const selectDefaultMode = $('select-default-mode');
+const selectDictationLanguage = $('select-dictation-language');
 const selectUiLanguage = $('select-ui-language');
 const checkStartInOrb = $('check-start-in-orb');
 const selectHotkeyMode = $('select-hotkey-mode');
@@ -173,7 +174,7 @@ function safeParse(raw, fallback) {
   }
 }
 
-function loadModelPreference(select, value) {
+function loadSelectPreference(select, value) {
   if (Array.from(select.options).some((option) => option.value === value)) {
     select.value = value;
   }
@@ -185,6 +186,7 @@ async function loadSettings() {
     transcription_model: localStorage.getItem('transcription_model'),
     code_transcription_model: localStorage.getItem('code_transcription_model'),
     code_model: localStorage.getItem('code_model'),
+    dictation_language: localStorage.getItem('dictation_language'),
     voice_mode: localStorage.getItem('voice_mode') || '',
     active_hotkey: localStorage.getItem('active_hotkey') || '',
     hotkey_mode: localStorage.getItem('hotkey_mode') || '',
@@ -212,10 +214,11 @@ async function loadSettings() {
 
   // Disco vence o cache: é o que sobrevive a uma limpeza do webview.
   groqApiKey = String(disk.groq_api_key || cache.groq_api_key || '').trim();
-  loadModelPreference(selectChatTranscriptionModel, disk.transcription_model ?? cache.transcription_model);
-  loadModelPreference(selectCodeTranscriptionModel,
+  loadSelectPreference(selectChatTranscriptionModel, disk.transcription_model ?? cache.transcription_model);
+  loadSelectPreference(selectCodeTranscriptionModel,
     disk.code_transcription_model ?? cache.code_transcription_model ?? selectChatTranscriptionModel.value);
-  loadModelPreference(selectCodeModel, disk.code_model ?? cache.code_model);
+  loadSelectPreference(selectCodeModel, disk.code_model ?? cache.code_model);
+  loadSelectPreference(selectDictationLanguage, disk.dictation_language ?? cache.dictation_language);
   currentMode = disk.voice_mode || cache.voice_mode || VOICE_MODES.CODE;
   hotkey = disk.active_hotkey || cache.active_hotkey || 'Alt+V';
   hotkeyMode = disk.hotkey_mode || cache.hotkey_mode || HOTKEY_MODES.TOGGLE;
@@ -258,6 +261,7 @@ function syncLocalCache() {
   localStorage.setItem('transcription_model', selectChatTranscriptionModel.value);
   localStorage.setItem('code_transcription_model', selectCodeTranscriptionModel.value);
   localStorage.setItem('code_model', selectCodeModel.value);
+  localStorage.setItem('dictation_language', selectDictationLanguage.value);
   localStorage.setItem('voice_mode', currentMode);
   localStorage.setItem('active_hotkey', hotkey);
   localStorage.setItem('hotkey_mode', hotkeyMode);
@@ -277,6 +281,7 @@ function writeSettings() {
     transcription_model: selectChatTranscriptionModel.value,
     code_transcription_model: selectCodeTranscriptionModel.value,
     code_model: selectCodeModel.value,
+    dictation_language: selectDictationLanguage.value,
     voice_mode: currentMode,
     custom_dictionary: [...customDictionary],
     active_hotkey: hotkey,
@@ -973,6 +978,7 @@ async function processAudio(audioWavBlob, durationSec) {
       mode: currentMode,
       dictionary: customDictionary,
       transcription_model: transcriptionModelForMode(currentMode),
+      dictation_language: selectDictationLanguage.value,
       code_model: selectCodeModel.value,
     };
     const base64Data = await blobToBase64(audioWavBlob);
@@ -1378,7 +1384,10 @@ async function copyToClipboard(text, okMessage = 'copied', btn = null) {
 }
 
 function updateWordMetrics(text, recordingDurationSec = 3) {
-  const count = text.split(/\s+/).filter(Boolean).length;
+  const count = /\p{Script=Han}/u.test(text) && typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(text))
+      .filter((word) => word.isWordLike).length
+    : text.split(/\s+/).filter(Boolean).length;
   stats.words = (stats.words || 0) + count;
   stats.sessions = (stats.sessions || 0) + 1;
   const rawWpm = recordingDurationSec > 0 ? Math.round(count / (recordingDurationSec / 60)) : 140;
@@ -1635,7 +1644,11 @@ async function runGroqLatencyTest() {
   const mode = currentMode === VOICE_MODES.CODE ? 'Code' : 'Chat';
   const transcriptionModel = transcriptionModelForMode(currentMode);
   try {
-    const res = await tauriInvoke('test_groq_latency', { apiKey: groqApiKey, transcriptionModel });
+    const res = await tauriInvoke('test_groq_latency', {
+      apiKey: groqApiKey,
+      transcriptionModel,
+      dictationLanguage: selectDictationLanguage.value,
+    });
     setTestResult('ok', 'latencyResult', { mode, model: transcriptionModel, ms: res.latency_ms });
     I18n.text(badgeDiagGroq, 'latencyBadge', { ms: res.latency_ms });
     badgeDiagGroq.className = 'badge badge-success';
@@ -1774,6 +1787,8 @@ async function init() {
       );
     });
   }
+
+  selectDictationLanguage.addEventListener('change', persistSettings);
 
   if (checkStartInOrb) {
     checkStartInOrb.checked = startInOrb;
