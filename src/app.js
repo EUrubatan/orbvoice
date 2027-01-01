@@ -607,6 +607,14 @@ function switchToOrbMode() {
   startOrbAura();
 }
 
+// Fechar ou minimizar o painel não deixa nada na tela. O atalho continua
+// gravando, então o orbe volta para mostrar que o microfone está aberto.
+async function showOrbIfHidden() {
+  if (isOrbMode) return;
+  const hidden = await desktopInvoke('is_window_hidden').catch(() => false);
+  if (hidden && !isOrbMode) switchToOrbMode();
+}
+
 function switchToDashboardMode(targetTab = null) {
   if (isOrbMode && !listMicsOnRequest) loadAudioInputDevices(true);
   isOrbMode = false;
@@ -896,6 +904,8 @@ async function startRecording() {
       // Guarda a janela alvo antes de qualquer coisa mudar o foco do Windows,
       // para que o texto volte a ser colado nela ao final da gravação.
       recordingTarget = await desktopInvoke('capture_target_window');
+      // Sem await: a janela não pode atrasar a abertura do microfone.
+      showOrbIfHidden();
       desktopInvoke('set_recording_cancel_hotkey', { active: true }).catch(() => {});
       cancelHotkeyOn = true;
     }

@@ -33,6 +33,9 @@ arboard = "3.4"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
+# Mesmas versões do wry: os tipos da WebView2 precisam ser os dele.
+webview2-com = "0.38"
+windows = "0.61"
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
     "Win32_UI_Input_KeyboardAndMouse",

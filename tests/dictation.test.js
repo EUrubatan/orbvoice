@@ -235,3 +235,24 @@ test('falha local no Code nunca encaminha áudio ou texto para a Groq', async ()
   assert.equal(status.textContent, 'Falhou');
   assert.equal(run('pendingJobs'), 0);
 });
+
+test('gravar com o painel escondido traz o orbe sem perder a janela de destino', async () => {
+  for (const [hidden, expected] of [
+    [true, ['capture_target_window', 'is_window_hidden', 'set_orb_bounds']],
+    [false, ['capture_target_window', 'is_window_hidden']],
+  ]) {
+    const calls = [];
+    const { run } = page(async cmd => {
+      if (['capture_target_window', 'is_window_hidden', 'set_orb_bounds'].includes(cmd)) calls.push(cmd);
+      if (cmd === 'capture_target_window') return 42;
+      if (cmd === 'is_window_hidden') return hidden;
+    }, { requestAnimationFrame() {} });
+    run("document.body = { classList: { add() {}, remove() {} } }; groqApiKey = 'teste'; openMicrophone = async () => { throw Error('sem microfone'); }; console.error = () => {}");
+    await run('startRecording()');
+    await new Promise(setImmediate);
+    await run('orbBoundsChain');
+    assert.deepEqual(calls, expected);
+    assert.equal(run('isOrbMode'), hidden);
+    assert.equal(run('recordingTarget'), 42);
+  }
+});

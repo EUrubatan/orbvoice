@@ -156,6 +156,14 @@ fn hide_to_tray(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Fechada na bandeja ou minimizada: nos dois casos não há nada na tela.
+#[tauri::command]
+fn is_window_hidden(app: AppHandle) -> Result<bool, String> {
+    let window = app.get_webview_window("main").ok_or("Janela indisponível")?;
+    Ok(!window.is_visible().map_err(|e| e.to_string())?
+        || window.is_minimized().map_err(|e| e.to_string())?)
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
@@ -237,6 +245,12 @@ async fn set_orb_bounds(
         None => return Ok(()),
     };
 
+    // O show() do Tauri ativa a janela no Windows. Guardar quem tem o foco
+    // permite devolvê-lo no fim, e o usuário segue digitando onde estava.
+    #[cfg(windows)]
+    let previous_foreground =
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as isize;
+
     // set_resizable(false) NÃO pode vir antes do set_size: no GTK uma janela
     // não-redimensionável ignora gtk_window_resize() e fica presa no tamanho
     // que tinha (900x620 do dashboard, encolhido só até o mínimo natural dos
@@ -247,6 +261,10 @@ async fn set_orb_bounds(
     // que a animação da cápsula está esperando.
     let leaving_dashboard = state.orb.lock().map(|a| !a.in_orb).unwrap_or(true);
     if leaving_dashboard {
+        // Minimizada, a janela ignora o tamanho e a posição do orbe.
+        if window.is_minimized().unwrap_or(false) {
+            window.unminimize().map_err(|e| e.to_string())?;
+        }
         // O clique no microfone deve deixar o editor com o foco do teclado.
         #[cfg(target_os = "linux")]
         window.set_focusable(false).map_err(|e| e.to_string())?;
@@ -437,6 +455,23 @@ async fn set_orb_bounds(
     if coming_from_dashboard || cfg!(windows) {
         let _ = window.show();
         window.set_always_on_top(true).map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(windows)]
+    if coming_from_dashboard {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        let own = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        if previous_foreground != 0 && previous_foreground != own {
+            // Mesma fila do show() acima, para rodar só depois dele. Se o
+            // usuário já foi para outra janela, a escolha dele prevalece.
+            window
+                .run_on_main_thread(move || unsafe {
+                    if GetForegroundWindow() as isize == own {
+                        SetForegroundWindow(previous_foreground as _);
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
     }
 
     Ok(())
@@ -833,6 +868,45 @@ async fn insert_text_flow(
 // Bandeja do sistema
 // ---------------------------------------------------------------------------
 
+/// Sem resposta do app, a WebView2 mostra a própria pergunta de microfone.
+/// A página é só a do OrbVoice, e o microfone só abre quando o usuário grava;
+/// o bloqueio nas configurações de privacidade do Windows continua valendo.
+#[cfg(windows)]
+fn allow_own_microphone(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::{take_pwstr, PermissionRequestedEventHandler};
+
+    window.with_webview(|webview| {
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            let mut uri = windows::core::PWSTR::null();
+            unsafe {
+                args.PermissionKind(&mut kind)?;
+                args.Uri(&mut uri)?;
+                let own_page = take_pwstr(uri).starts_with("http://tauri.localhost/");
+                if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE && own_page {
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        let added = unsafe {
+            webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.add_PermissionRequested(&handler, &mut token))
+        };
+        if let Err(e) = added {
+            eprintln!("[mic] resposta automática de permissão indisponível: {e}");
+        }
+    })
+}
+
 fn reveal_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -977,6 +1051,9 @@ pub fn run() {
         .setup(|app| {
             build_tray(app.handle())?;
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                allow_own_microphone(&window)?;
+
                 // O GTK desenha as decorações do lado do cliente (CSD) DENTRO da
                 // superfície da janela: mesmo com `decorations: false`, o node
                 // `decoration` mantém uma sombra e a margem que a acomoda. Numa
@@ -1195,6 +1272,7 @@ pub fn run() {
             set_orb_anchor_coords,
             minimize_window,
             hide_to_tray,
+            is_window_hidden,
             quit_app,
             load_config,
             save_config,
