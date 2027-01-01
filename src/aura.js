@@ -33,12 +33,6 @@ uniform vec3 uColor;
 
 const float TAU = 6.283185;
 
-vec2 randFibo(vec2 p) {
-  p = fract(p * vec2(443.897, 441.423));
-  p += dot(p, p.yx + 19.19);
-  return fract((p.xx + p.yx) * p.xy);
-}
-
 vec3 Tonemap(vec3 x) {
   x *= 4.0;
   return x / (1.0 + x);
@@ -106,8 +100,7 @@ vec2 turb(vec2 pos, float t, float it) {
 const float ITERATIONS = 36.0;
 
 void main() {
-  vec2 fragCoord = gl_FragCoord.xy;
-  vec2 uv = fragCoord / iResolution.xy;
+  vec2 uv = gl_FragCoord.xy / iResolution.xy;
 
   vec3 pp = vec3(0.0);
   vec3 bloom = vec3(0.0);
@@ -140,17 +133,16 @@ void main() {
 
   pp *= 1.0 / ITERATIONS;
 
+  // O alfa vem do brilho. Ruído aditivo aqui torna o fundo transparente visível.
   vec3 color;
   if (uMode < 0.5) {
     bloom = bloom / (bloom + 2e4);
     color = (-pp + bloom * 3.0 * uBloom) * 1.2;
-    color += (randFibo(fragCoord).x - 0.5) / 255.0;
     color = Tonemap(color);
     float alpha = luma(color) * uMix;
     gl_FragColor = vec4(color * uMix, alpha);
   } else {
     color = -pp;
-    color += (randFibo(fragCoord).x - 0.5) / 255.0;
     float brightness = length(color);
     vec3 direction = brightness > 0.0 ? color / brightness : color;
     float factor = 2.0;
